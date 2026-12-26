@@ -1,6 +1,6 @@
 # GPT 指纹检测 · Codex Dubias
 
-[GitHub 仓库](https://github.com/real-Elysia886/magpie-codex-dubias) · [在 Magpie 中查看报告](docs/magpie-web.png) · [深色报告示例](docs/report-dark.png) · [验证方法与结果](docs/verification.md) · [同类插件](#现有选择)
+[GitHub 仓库](https://github.com/real-Elysia886/magpie-codex-dubias) · [npm 包](https://www.npmjs.com/package/magpie-codex-dubias) · [在 Magpie 中查看报告](docs/magpie-web.png) · [深色报告示例](docs/report-dark.png) · [验证方法与结果](docs/verification.md) · [同类插件](#现有选择)
 
 适用于 Magpie 的本地页面插件，当前只提供 GPT 目标。按 [Dubias 文档中的 Codex CLI 进程采样](https://lm.ikale.io/docs/cli/detect)调用本机的原生 Codex CLI。默认模式为每条样本单独启动一次 Codex 桌面端交互式对话：使用与 Codex Desktop 相同的 `codex app-server --stdio` 协议和客户端身份，适合只允许官方交互式编程客户端的中转站。另提供 Dubias 原版的 `codex exec` 模式，完成后都在本机评分。
 
@@ -14,15 +14,21 @@
 
 前置条件：较新的 Magpie 桌面版、Node.js 22 或更新版本、原生 Codex CLI（Codex 桌面版内置的 `codex.exe` 也可以）。测试环境是 Magpie 0.1.7675、Bun 1.5.0、Node 22.17.0、Codex 0.180.0-alpha.5.1（桌面应用构建 26.1218.51550）。插件本身只监听 `127.0.0.1`，手动检测会消耗所选路由的额度。
 
-**方式一：直接从 GitHub 安装**（需要网络和 npm 源，Magpie 会用 Bun 拉取仓库并安装依赖）：
+**方式一：从 npm 安装**（Magpie 会拉取发布包并安装依赖）：
+
+```powershell
+magpie.com plugin add npm:magpie-codex-dubias
+```
+
+**方式二：直接从 GitHub 安装**（需要网络和 npm 源，Magpie 会用 Bun 拉取仓库并安装依赖）：
 
 ```powershell
 magpie.com plugin add github:real-Elysia886/magpie-codex-dubias
 ```
 
-也可以先克隆仓库，再按方式二从目录安装。安装后在 Magpie 的 **插件** 页启用，然后到 **供应商** 页面右键点目标中转站，选择 **用 Codex 桌面端测 GPT 指纹**；或从侧边栏 **GPT 指纹 · Codex 桌面端** 页面进入（英文界面名为 **Codex Dubias**）。
+也可以先克隆仓库，再按方式三从目录安装。安装后在 Magpie 的 **插件** 页启用，然后到 **供应商** 页面右键点目标中转站，选择 **用 Codex 桌面端测 GPT 指纹**；或从侧边栏 **GPT 指纹 · Codex 桌面端** 页面进入（英文界面名为 **Codex Dubias**）。
 
-**方式二：从 ZIP 或目录安装**
+**方式三：从 ZIP 或目录安装**
 
 1. 如果拿到的是 ZIP，请先完整解压到长期保留的目录。包内含 npm 依赖与参考库，不含 Node、Codex 或 Magpie。直接在本项目目录使用时可省略解压。
 2. 双击 [install.cmd](install.cmd)。它会检查本地 CLI，然后用 `magpie.com plugin add` 注册当前目录。请保留这个目录。若只复制了源码，脚本会先用 `npm ci --ignore-scripts` 按锁定版本安装缺失的依赖。
@@ -117,7 +123,13 @@ Dubias 采用每个会话最后一条模型消息。Codex 的系统指令、工�
 - Every sample uses its own temporary `CODEX_HOME` and work directory; conversations are ephemeral (never written to Codex chat history), released with `thread/unsubscribe` when finished, and the temp directory is removed afterwards.
 - It verifies the route Magpie actually used, pinned accounts and release receipts, keeps only sanitized local history, and never stores API keys, raw replies, prompts or session IDs. It only listens on `127.0.0.1` and reads the local Magpie gateway.
 
-Install from GitHub (Magpie fetches the repository with Bun and installs its npm dependencies):
+Install from npm (Magpie fetches the published package and installs its dependencies):
+
+```powershell
+magpie.com plugin add npm:magpie-codex-dubias
+```
+
+Or install from GitHub (Magpie fetches the repository with Bun and installs its npm dependencies):
 
 ```powershell
 magpie.com plugin add github:real-Elysia886/magpie-codex-dubias
