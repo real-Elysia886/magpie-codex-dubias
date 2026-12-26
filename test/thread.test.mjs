@@ -117,14 +117,17 @@ test('offline thread score must match answer text, counts, and reference bank', 
   }
 })
 
-test('interactive desktop failure is attributed to the correct mode without unsafe text or false claims', () => {
-  const denial = classifyError('unexpected status 403 Forbidden: ' + CLIENT_RESTRICTION, null, 'thread')
+test('interactive desktop failure is attributed to the desktop conversation without unsafe text or false claims', () => {
+  const denial = classifyError('unexpected status 403 Forbidden: ' + CLIENT_RESTRICTION)
   assert.equal(denial.code, 'interactive-client-only')
+  assert.equal(denial.httpStatus, 403)
   assert.match(denial.detail, /桌面端/)
   assert.match(denial.detail, /仍被拒绝/)
   assert.doesNotMatch(denial.detail, /RELAY-TEST|codex exec/)
-  for (const code of ['thread-release', 'thread-isolation', 'thread-protocol'])
-    assert.equal(classifyError(code, null, 'thread').code, code)
+  for (const code of ['thread-release', 'thread-isolation', 'thread-protocol', 'thread-empty'])
+    assert.equal(classifyError(code).code, code)
+  assert.equal(classifyError('stopped-early').code, 'stopped-early')
+  assert.match(classifyError('stopped-early').detail, /另一条样本失败/)
 })
 
 test('desktop client identity uses the installed Codex app build, never the CLI version', () => {
@@ -169,29 +172,19 @@ test('desktop client identity uses the installed Codex app build, never the CLI 
   }
 })
 
-test('interactive mode sends the desktop version and routing hint headers only through its isolated config', () => {
+test('desktop conversation config sends the desktop version and routing hint headers only through its isolated config', () => {
   const headers = (cfg) => parse(cfg).model_providers.magpie.http_headers
   const version = '0.180.0-alpha.5.1'
-  const thread = headers(makeConfig({ ...opts, pin: '', gatewayPort: 3413, codexVersion: version }))
+  const base = { ...opts, pin: '', gatewayPort: 3413, codexVersion: version }
+  const thread = headers(makeConfig(base))
   assert.equal(thread.version, version)
   assert.equal(thread['x-codex-routing-hint'], 'model=' + ROUTE)
-  for (const patch of [{ mode: 'exec' }, { codexVersion: '0.180.0\nX-Injected: yes' }]) {
-    const other = headers(
-      makeConfig({ ...opts, pin: '', gatewayPort: 3413, codexVersion: version, ...patch }),
-    )
-    assert.equal(other.version, undefined)
-  }
-  const exec = headers(makeConfig({ ...opts, mode: 'exec', pin: '', gatewayPort: 3413, codexVersion: version }))
-  assert.equal(exec.version, undefined)
-  assert.equal(exec['x-codex-routing-hint'], undefined)
+  assert.throws(() => makeConfig({ ...base, mode: 'exec' }), /仅支持 Codex 桌面端对话/)
+  const injected = headers(makeConfig({ ...base, codexVersion: '0.180.0\nX-Injected: yes' }))
+  assert.equal(injected.version, undefined)
+  assert.equal(injected['x-codex-routing-hint'], 'model=' + ROUTE)
   const unicode = headers(
-    makeConfig({
-      ...opts,
-      pin: '',
-      gatewayPort: 3413,
-      route: '中国/gpt-5.5',
-      codexVersion: version,
-    }),
+    makeConfig({ ...base, route: '中国/gpt-5.5' }),
   )
   assert.equal(unicode.version, version)
   assert.equal(unicode['x-codex-routing-hint'], undefined)

@@ -2,7 +2,15 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { randomBytes, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { getLibrary, localGatewayPort, DEFAULT_PORT, port, PLUGIN_VERSION } from './config.mjs'
+import {
+  getLibrary,
+  localGatewayPort,
+  DEFAULT_PORT,
+  port,
+  PLUGIN_VERSION,
+  DEFAULT_CONCURRENCY,
+  MAX_CONCURRENCY,
+} from './config.mjs'
 import { catalog, selectTarget } from './gateway.mjs'
 import { runtime, execute, CheckError } from './runner.mjs'
 import { summarize, DISPLAY_THRESHOLD } from './report.mjs'
@@ -153,7 +161,7 @@ export async function startService(options = {}, deps = {}) {
         return json(res, 200, {
           service: 'magpie-codex-dubias',
           version: PLUGIN_VERSION,
-          transport: 'codex-cli',
+          transport: 'codex-app-server',
           identity,
         })
       if (req.headers['x-dubias-session'] !== token) return json(res, 403, { error: '页面已过期，请刷新。' })
@@ -163,6 +171,8 @@ export async function startService(options = {}, deps = {}) {
           pluginVersion: PLUGIN_VERSION,
           ...updateInfo(),
           maxBatch: MAX_BATCH,
+          defaultConcurrency: DEFAULT_CONCURRENCY,
+          maxConcurrency: MAX_CONCURRENCY,
           autoCheckUpdates: options.autoCheckUpdates !== false && !deps.demo,
           threshold: DISPLAY_THRESHOLD,
           routes: [],

@@ -10,11 +10,14 @@ color()
 preferDark.addEventListener('change', color)
 const ui = {
   data: null,
+  providers: [],
+  picks: new Map(),
   queue: [],
   batch: null,
   bankBusy: '',
   bankMessage: '',
   count: 3,
+  concurrency: 3,
   history: [],
   active: null,
   selected: null,
@@ -45,59 +48,68 @@ function err(message = '') {
 function note(text) {
   set('announce', text)
 }
+function buildProviders(routes) {
+  const map = new Map()
+  for (const r of routes || []) {
+    if (r.group || !r.provider || !r.model) continue
+    let p = map.get(r.provider)
+    if (!p) {
+      p = {
+        id: r.provider,
+        baseName: String(r.providerName || r.provider).trim() || r.provider,
+        routes: [],
+      }
+      map.set(r.provider, p)
+    }
+    if (!p.routes.some((x) => x.id === r.id)) p.routes.push(r)
+  }
+  const providers = [...map.values()]
+  const counts = new Map()
+  for (const p of providers) counts.set(p.baseName, (counts.get(p.baseName) || 0) + 1)
+  for (const p of providers) p.name = counts.get(p.baseName) > 1 ? p.baseName + ' · ' + p.id : p.baseName
+  return providers
+}
+function provider(id = value('route')) {
+  return ui.providers.find((p) => p.id === id)
+}
+function providerName(id) {
+  return ui.providers.find((p) => p.id === id)?.name || id
+}
 function route() {
-  return ui.data?.routes.find((r) => r.id === value('route'))
+  const r = ui.data?.routes.find((x) => x.id === value('expected'))
+  return r && !r.group && r.model && r.provider === value('route') ? r : undefined
 }
 function expectedModel() {
-  return (value('expected') === 'custom' ? value('customModel') : value('expected')).trim().toLowerCase()
+  return (route()?.model || '').toLowerCase()
 }
-function setModel(model = '') {
-  const id = model.toLowerCase()
-  const custom = id && !Array.from($('expected').options).some((o) => o.value === id)
-  $('expected').value = custom ? 'custom' : id
-  $('customModel').value = custom ? id : ''
-  show('customBox', !!custom)
-}
-function listModels(r) {
+function listModels(providerId, preferred = '') {
   const select = $('expected')
-  select.replaceChildren(new Option('请选择标称 GPT 型号', ''))
+  const p = provider(providerId)
+  if (!p?.routes.length) {
+    select.replaceChildren(new Option('请先选择供应商', ''))
+    return null
+  }
+  select.replaceChildren()
   const known = new Set(ui.data.library.models.map((m) => m.id.toLowerCase()))
   if (known.has('gpt-6-astra')) known.add('gpt-6.1-sol')
-  const seen = new Set()
-  function group(label, models) {
-    const block = el('optgroup')
-    block.label = label
-    for (const id of models.filter(Boolean).map((s) => s.toLowerCase())) {
-      if (seen.has(id)) continue
-      seen.add(id)
-      const suffix = known.has(id) ? '' : ' · 参考库未收录'
-      block.append(new Option(id + suffix, id))
-    }
-    if (block.childElementCount) select.append(block)
+  for (const r of p.routes) {
+    const marks = []
+    if (r.id === ui.data.current) marks.push('当前')
+    if (!known.has(r.model.toLowerCase())) marks.push('参考库未收录')
+    select.append(new Option(r.model + (marks.length ? ' · ' + marks.join(' · ') : ''), r.id))
   }
-  if (r) {
-    group('当前路由', [r.model])
-    if (!r.group)
-      group(
-        '本站其他 GPT 型号',
-        ui.data.routes.filter((x) => x.provider === r.provider && !x.group).map((x) => x.model),
-      )
-    group('Dubias 可比对的 GPT 型号', [...known])
-    group(
-      '其他已启用的 GPT 型号',
-      ui.data.routes.map((x) => x.model),
-    )
-    select.append(new Option('自定义 GPT 型号…', 'custom'))
-  }
-  setModel(r?.model || '')
+  const wanted = String(preferred || '').toLowerCase()
+  const picked =
+    p.routes.find((r) => r.id.toLowerCase() === wanted || r.model.toLowerCase() === wanted) ||
+    p.routes.find((r) => r.id === ui.data.current) ||
+    p.routes[0]
+  if (picked) select.value = picked.id
+  return picked
 }
 function localTime(ms) {
   const d = new Date(ms)
   const pad = (n) => String(n).padStart(2, '0')
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + timeString(ms)
-}
-function validName() {
-  return /^gpt-[0-9][a-z0-9._-]{0,79}$/i.test(expectedModel())
 }
 function formatDuration(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000))
@@ -124,7 +136,7 @@ function accountText(item) {
   return item.accountRef ? '指定账号 · ' + item.accountRef.slice(0, 4) : '按策略分配'
 }
 function modeLabel(mode) {
-  return mode === 'thread' ? 'Codex 桌面端对话' : 'codex exec'
+  return mode === 'exec' ? '旧版 codex exec' : 'Codex 桌面端对话'
 }
 function traceLabel(t) {
   if (t?.matchedRoute) return '转发 ' + t.model
@@ -136,7 +148,7 @@ function evidence(item) {
     'Codex CLI ' + item.codexVersion,
     item.mode === 'thread'
       ? '交互式对话（Codex Desktop' + (item.desktopBuild ? ' ' + item.desktopBuild : '') + '）'
-      : 'Dubias 原版（exec）',
+      : '旧版采样（codex exec）',
   ]
   if (item.sessionCount != null) parts.push(item.sessionCount + ' 个有效独立会话')
   if (item.released != null) parts.push('已释放并清理 ' + item.released + '/' + item.attempted + ' 条临时对话')
@@ -232,8 +244,7 @@ async function api(path, body) {
 
 function targetInput() {
   return {
-    mode: value('mode'),
-    route: value('route'),
+    route: route()?.id || '',
     account: value('account'),
     expected: expectedModel(),
     effort: value('effort'),
@@ -241,46 +252,325 @@ function targetInput() {
     timeout: Number(value('timeout')),
   }
 }
-function enqueue(kind) {
-  if (ui.active || !route() || !validName()) return
-  const current = targetInput()
-  let candidates = [current],
-    skipped = 0
-  if (kind === 'accounts') candidates = route().accounts.map((a) => ({ ...current, account: a.id }))
-  if (kind === 'peers') {
-    const peers = ui.data.routes.filter((r) => !r.group && r.model && r.model === route().model)
-    candidates = peers
-      .filter((r) => r.efforts.includes(current.effort))
-      .map((r) => ({
-        ...current,
-        route: r.id,
-        account: r.id === current.route ? current.account : r.accounts.length === 1 ? r.accounts[0].id : '',
-      }))
-    skipped = peers.length - candidates.length
+function currentConcurrency() {
+  const n = Number(value('concurrency'))
+  const max = ui.data?.maxConcurrency || 6
+  return Number.isInteger(n) && n >= 1 && n <= max
+    ? n
+    : ui.data?.defaultConcurrency || ui.concurrency || 3
+}
+function pickRoute(providerId, routeId) {
+  return provider(providerId)?.routes.find((r) => r.id === routeId)
+}
+function defaultPickAccount(r) {
+  return r && r.accounts.length === 1 ? r.accounts[0].id : ''
+}
+function defaultPickRoute(p, effort = value('effort')) {
+  const top = route()
+  if (top && top.provider === p.id && p.routes.includes(top) && top.efforts.includes(effort)) return top
+  return p.routes.find((r) => r.efforts.includes(effort)) || p.routes[0]
+}
+function normalizePicks() {
+  const effort = value('effort')
+  for (const p of ui.providers) {
+    let pick = ui.picks.get(p.id)
+    let r = pick && pickRoute(p.id, pick.routeId)
+    if (!pick) {
+      r = defaultPickRoute(p, effort)
+      pick = { checked: false, routeId: r.id, account: defaultPickAccount(r), touched: false }
+      ui.picks.set(p.id, pick)
+    } else if (!r) {
+      r = defaultPickRoute(p, effort)
+      pick.routeId = r.id
+      pick.account = defaultPickAccount(r)
+    }
+    if (!pick.touched && !r.efforts.includes(effort)) {
+      const next = defaultPickRoute(p, effort)
+      if (next && next.id !== r.id) {
+        r = next
+        pick.routeId = r.id
+        pick.account = defaultPickAccount(r)
+      }
+    }
+    if (!r.efforts.includes(effort)) pick.checked = false
+    if (pick.account !== '__all__' && pick.account && !r.accounts.some((a) => a.id === pick.account))
+      pick.account = defaultPickAccount(r)
+    if (pick.account === '__all__' && r.accounts.length < 2) pick.account = defaultPickAccount(r)
   }
-  const key = (t) => [t.route, t.account, t.mode, t.effort].join('|')
+  for (const id of [...ui.picks.keys()]) if (!provider(id)) ui.picks.delete(id)
+}
+function syncCurrentPick() {
+  const r = route()
+  if (!r) return
+  const pick = ui.picks.get(r.provider)
+  if (!pick || pick.touched) return
+  pick.routeId = r.id
+  pick.account = value('account') || defaultPickAccount(r)
+}
+function fillPickAccounts(select, r, wanted) {
+  const items = [
+    ['', '按 Magpie 策略分配'],
+    ...r.accounts.map((a) => [a.id, a.label]),
+  ]
+  if (r.accounts.length > 1) items.push(['__all__', '全部账号（' + r.accounts.length + ' 项）'])
+  select.replaceChildren(...items.map(([v, l]) => new Option(l, v)))
+  select.value =
+    wanted === '__all__' && r.accounts.length > 1
+      ? '__all__'
+      : r.accounts.some((a) => a.id === wanted)
+        ? wanted
+        : defaultPickAccount(r)
+  if (!Array.from(select.options).some((o) => o.value === select.value)) select.value = ''
+  select.disabled = !r.accounts.length
+}
+function pickCandidates(effort = value('effort'), timeout = Number(value('timeout')), count = ui.count) {
+  const items = []
+  for (const p of ui.providers) {
+    const pick = ui.picks.get(p.id)
+    if (!pick?.checked) continue
+    const r = pickRoute(p.id, pick.routeId)
+    if (!r || !r.efforts.includes(effort)) continue
+    const accounts =
+      pick.account === '__all__' && r.accounts.length > 1
+        ? r.accounts.map((a) => a.id)
+        : [pick.account || '']
+    for (const account of accounts)
+      items.push({
+        route: r.id,
+        account,
+        expected: r.model.toLowerCase(),
+        effort,
+        count,
+        timeout,
+      })
+  }
+  return items
+}
+function updatePickSummary() {
+  if (!ui.data) return
+  const max = ui.data.maxBatch || 20
+  const checked = ui.providers.filter((p) => ui.picks.get(p.id)?.checked).length
+  const add = pickCandidates().length
+  const total = ui.queue.length + add
+  set(
+    'pickSummary',
+    (checked
+      ? '已选 ' + checked + ' 家供应商，将加入 ' + add + ' 项'
+      : '勾选供应商后加入待测列表') +
+      ' · 待测列表 ' +
+      ui.queue.length +
+      ' / ' +
+      max +
+      ' 项' +
+      (checked && total > max ? ' · 超出每批上限 ' + max + ' 项' : ''),
+  )
+}
+function renderPicks() {
+  normalizePicks()
+  syncCurrentPick()
+  normalizePicks()
+  const root = $('picks')
+  if (!root) return
+  root.replaceChildren()
+  if (!ui.providers.length) {
+    root.append(el('p', '没有检测到可批量检测的 GPT 供应商。', 'hint'))
+    updatePickSummary()
+    return
+  }
+  const effort = value('effort')
+  ui.providers.forEach((p, idx) => {
+    const pick = ui.picks.get(p.id)
+    const r = pickRoute(p.id, pick.routeId)
+    const supported = r.efforts.includes(effort)
+    const row = el('div', null, 'pickRow')
+    const head = el('div', null, 'pickHead')
+    const checkbox = el('input')
+    checkbox.type = 'checkbox'
+    checkbox.id = 'pick-' + idx
+    checkbox.checked = supported && pick.checked
+    checkbox.disabled = !supported
+    checkbox.setAttribute('aria-describedby', 'pick-meta-' + idx)
+    const label = el('label', p.name, 'pickName')
+    label.htmlFor = checkbox.id
+    const chip = el('span', supported ? '' : '不支持 ' + effort, 'chip warn')
+    chip.id = 'pick-meta-' + idx
+    chip.hidden = supported
+    head.append(checkbox, label, chip)
+    const fields = el('div', null, 'pickFields')
+    const modelSelect = el('select')
+    modelSelect.setAttribute('aria-label', p.name + ' 检测到的 GPT 型号')
+    const known = new Set(ui.data.library.models.map((m) => m.id.toLowerCase()))
+    if (known.has('gpt-6-astra')) known.add('gpt-6.1-sol')
+    for (const x of p.routes)
+      modelSelect.append(
+        new Option(
+          x.model + (known.has(x.model.toLowerCase()) ? '' : ' · 参考库未收录'),
+          x.id,
+        ),
+      )
+    modelSelect.value = pick.routeId
+    const accountSelect = el('select')
+    accountSelect.setAttribute('aria-label', p.name + ' 账号')
+    fillPickAccounts(accountSelect, r, pick.account)
+    checkbox.onchange = () => {
+      pick.checked = checkbox.checked
+      pick.touched = true
+      updatePickSummary()
+      sync()
+    }
+    modelSelect.onchange = () => {
+      const next = pickRoute(p.id, modelSelect.value)
+      const prev = pick.account
+      pick.routeId = next.id
+      pick.touched = true
+      pick.account =
+        prev === '__all__' && next.accounts.length > 1
+          ? '__all__'
+          : next.accounts.some((a) => a.id === prev)
+            ? prev
+            : defaultPickAccount(next)
+      const ok = next.efforts.includes(effort)
+      checkbox.disabled = !ok
+      checkbox.checked = ok && pick.checked
+      if (!ok) pick.checked = false
+      chip.textContent = ok ? '' : '不支持 ' + effort
+      chip.hidden = ok
+      fillPickAccounts(accountSelect, next, pick.account)
+      updatePickSummary()
+      sync()
+    }
+    accountSelect.onchange = () => {
+      pick.account = accountSelect.value
+      pick.touched = true
+      updatePickSummary()
+      sync()
+    }
+    fields.append(modelSelect, accountSelect)
+    row.append(head, fields)
+    root.append(row)
+  })
+  updatePickSummary()
+}
+function addPicks() {
+  if (ui.active || ui.loading || !ui.data || !route()) return
+  const candidates = pickCandidates()
+  if (!candidates.length) {
+    set('queueHint', '请先勾选至少一家可检测的供应商。')
+    return
+  }
+  const key = (t) => [t.route, t.account, t.effort].join('|')
   const seen = new Set(ui.queue.map(key))
   const add = candidates.filter((t) => !seen.has(key(t)) && seen.add(key(t)))
+  const duplicates = candidates.length - add.length
   if (ui.queue.length + add.length > ui.data.maxBatch) {
-    set('queueHint', '每批最多 ' + ui.data.maxBatch + ' 项。本次未加入，请分批选择。')
+    set(
+      'queueHint',
+      '每批最多 ' +
+        ui.data.maxBatch +
+        ' 项：待测列表已有 ' +
+        ui.queue.length +
+        ' 项，本次选择会新增 ' +
+        add.length +
+        ' 项。请减少勾选后重试，当前未加入任何项。',
+    )
+    return
+  }
+  if (!add.length) {
+    set('queueHint', '这些目标已在待测列表中，已排除重复项。')
     return
   }
   ui.queue.push(...add)
+  const suppliers = new Set(add.map((t) => t.route.slice(0, t.route.indexOf('/')))).size
   set(
     'queueHint',
-    [
-      '新增 ' + add.length + ' 项',
-      skipped && skipped + ' 项不支持所选强度',
-      candidates.length > add.length && '已排除重复项',
-      kind === 'peers' && '其他站有多账号时按策略分配',
-    ]
+    ['新增 ' + add.length + ' 项（' + suppliers + ' 家供应商）', duplicates && '已排除重复 ' + duplicates + ' 项']
       .filter(Boolean)
       .join(' · '),
   )
   renderQueue()
+  note('已加入 ' + add.length + ' 项待测目标')
+}
+function pickSameModel() {
+  const top = route()
+  if (!top || !ui.data) return
+  const effort = value('effort')
+  let matched = 0,
+    skipped = 0
+  for (const p of ui.providers) {
+    const candidates = p.routes.filter((r) => r.model.toLowerCase() === top.model.toLowerCase())
+    const ok = candidates.find((r) => r.efforts.includes(effort))
+    if (!ok) {
+      if (candidates.length) skipped++
+      continue
+    }
+    const pick = ui.picks.get(p.id)
+    pick.routeId = ok.id
+    pick.checked = true
+    pick.touched = true
+    pick.account =
+      p.id === top.provider && ok.id === top.id
+        ? value('account') || defaultPickAccount(ok)
+        : defaultPickAccount(ok)
+    matched++
+  }
+  renderPicks()
+  set(
+    'queueHint',
+    matched
+      ? '已勾选 ' +
+          matched +
+          ' 家检测到 ' +
+          top.model +
+          ' 的供应商' +
+          (skipped ? '；' + skipped + ' 家不支持当前推理强度' : '') +
+          '。可按需调整后加入所选。'
+      : '没有其他供应商检测到 ' + top.model + ' 或支持所选推理强度。',
+  )
+  sync()
+}
+function pickAll() {
+  const effort = value('effort')
+  normalizePicks()
+  let picked = 0
+  for (const p of ui.providers) {
+    const pick = ui.picks.get(p.id)
+    let r = pickRoute(p.id, pick.routeId)
+    if (!r?.efforts.includes(effort)) {
+      r = defaultPickRoute(p, effort)
+      if (!r.efforts.includes(effort)) continue
+      pick.routeId = r.id
+      pick.account = defaultPickAccount(r)
+    }
+    pick.checked = true
+    picked++
+  }
+  renderPicks()
+  set('queueHint', picked ? '已勾选全部支持当前推理强度的供应商。' : '没有支持当前推理强度的供应商。')
+  sync()
+}
+function pickClear() {
+  for (const pick of ui.picks.values()) {
+    pick.checked = false
+    pick.touched = false
+  }
+  renderPicks()
+  set('queueHint', '')
+  sync()
+}
+function clearPicks() {
+  for (const pick of ui.picks.values()) {
+    pick.checked = false
+    pick.touched = false
+  }
 }
 function targetLabel(t) {
-  return [t.route, accountText({ accountRef: t.accountRef || t.account })].join(' · ')
+  const routeId = t.route || ''
+  const slash = routeId.indexOf('/')
+  const providerId = t.provider || (slash > 0 ? routeId.slice(0, slash) : routeId)
+  const model =
+    t.expected || (routeId.lastIndexOf('/') >= 0 ? routeId.slice(routeId.lastIndexOf('/') + 1) : routeId)
+  const place = t.group ? routeId : providerName(providerId)
+  return [place, model, accountText({ accountRef: t.accountRef || t.account })].join(' · ')
 }
 function renderQueue() {
   set('queued', ui.queue.length + ' 项')
@@ -291,11 +581,7 @@ function renderQueue() {
     const info = el('div')
     info.append(
       el('strong', i + 1 + '. ' + targetLabel(t)),
-      el(
-        'p',
-        [t.expected, modeLabel(t.mode), t.effort, t.count + ' 条', t.timeout + ' 秒'].join(' · '),
-        'hint',
-      ),
+      el('p', [t.effort, t.count + ' 条', t.timeout + ' 秒'].join(' · '), 'hint'),
     )
     const remove = el('button', '移除', 'textbtn')
     remove.type = 'button'
@@ -313,35 +599,62 @@ function renderQueue() {
 function batchItems() {
   return ui.history.filter((t) => ui.batch && t.batchId === ui.batch.id).sort((a, b) => a.index - b.index)
 }
+function batchTargetStatus(target, state, result) {
+  if (result) return result.title
+  if (state === 'scoring') return '评分中'
+  if (state === 'running') return '进行中'
+  if (state === 'waiting') return '等待中'
+  if (state === 'skipped') return '未开始'
+  return '等待中'
+}
 function renderBatch() {
   const batch = ui.batch
   show('batch', !!batch)
   if (!batch) return
   const items = batchItems(),
-    plan = ui.active?.plan
+    plan = ui.active?.plan,
+    states = ui.active?.targets || [],
+    done = items.length
   const failed = items.filter((r) => r.status === 'failed').length
-  const waiting = batch.total - (plan ? ui.active.index : items.length)
-  set('batchTitle', batch.cancelled ? '批量已取消' : plan ? '批量检测中' : '批量结果')
+  const runningCount = states.filter((t) => ['running', 'scoring'].includes(t.state)).length
+  const waitingActive = states.filter((t) => t.state === 'waiting').length
+  const skipped = states.filter((t) => t.state === 'skipped').length
+  const waiting = plan ? waitingActive : Math.max(0, batch.total - items.length)
+  const concurrency = ui.active?.concurrency || batch.concurrency || ''
+  set(
+    'batchTitle',
+    batch.cancelled
+      ? '批量已取消'
+      : plan
+        ? ui.active?.stopping
+          ? '正在取消批量检测'
+          : '批量检测中'
+        : '批量结果',
+  )
   set(
     'batchHint',
     [
-      '已完成 ' + batch.completed + ' / ' + batch.total + ' 项',
-      '其中失败 ' + failed + ' 项',
-      waiting > 0 && waiting + ' 项未开始',
+      '已完成 ' + done + ' / ' + batch.total + ' 项',
+      failed && '其中失败 ' + failed + ' 项',
+      plan && runningCount && '进行中 ' + runningCount + ' 项',
+      plan && concurrency && '同时对话上限 ' + concurrency + ' 条',
+      waiting > 0 && (plan ? '等待 ' + waiting + ' 项' : '未开始 ' + waiting + ' 项'),
+      skipped && '已跳过 ' + skipped + ' 项',
       '计划 ' + batch.samples + ' 条样本',
     ]
       .filter(Boolean)
       .join(' · '),
   )
   $('batchMeter').max = batch.total
-  $('batchMeter').value = batch.completed
+  $('batchMeter').value = Math.min(batch.total, done)
   show('copyBatch', !plan && items.length)
   show('batchFallback', false)
   const list = $('batchList')
   list.replaceChildren()
   for (const [i, target] of (plan || items).entries()) {
     const result = items.find((x) => x.index === i + 1)
-    const running = ui.active?.index === i + 1
+    const st = states.find((x) => x.index === i + 1)
+    const active = !!plan && ['running', 'scoring', 'waiting'].includes(st?.state)
     const row = el('button', null, 'planRow')
     row.type = 'button'
     row.disabled = !!ui.active || !result
@@ -352,22 +665,25 @@ function renderBatch() {
       el(
         'p',
         [
-          modeLabel(target.mode),
           target.effort,
           result?.used != null ? '有效 ' + result.used + '/' + target.count : target.count + ' 条',
           best && '首位 ' + best.name + (result.calibrated ? ' ' + percent(best.probability) : ''),
+          st?.progress?.stage === 'sampling' && st.state === 'running' && st.progress.active > 1
+            ? '进行中 ' + st.progress.active + ' 条'
+            : null,
         ]
           .filter(Boolean)
           .join(' · '),
         'hint',
       ),
     )
+    const chip = batchTargetStatus(target, st?.state, result)
     row.append(
       info,
       el(
         'span',
-        result?.title || (running ? '进行中' : '等待中'),
-        'chip ' + (result ? tone(result.status) : running ? 'good' : ''),
+        chip,
+        'chip ' + (result ? tone(result.status) : active && st?.state !== 'waiting' ? 'good' : ''),
       ),
     )
     row.onclick = () => {
@@ -392,7 +708,6 @@ async function copyBatch() {
         r.index + '. ' + targetLabel(r),
         localTime(r.started),
         '标称 ' + r.expected,
-        modeLabel(r.mode),
         r.effort,
         r.title,
         r.used != null && '有效 ' + r.used + '/' + r.count,
@@ -482,18 +797,22 @@ async function manageBank(action, force = false) {
 
 function sync() {
   const busy = !!ui.active,
-    ready = ui.data && !ui.data.issues.length && route()
-  const frozen = ui.bankBusy && ui.bankBusy !== 'check'
-  const queued = ui.queue.length
-  $('choices').disabled = busy || ui.loading || !!frozen || !ui.data || !!ui.data.issues.length
-  const invalid = !ready || !validName()
-  $('run').disabled = $('choices').disabled || (!queued && invalid)
+    frozen = ui.bankBusy && ui.bankBusy !== 'check',
+    queued = ui.queue.length,
+    invalid = !route()
+  const base = busy || ui.loading || !!frozen || !ui.data || !!ui.data.issues.length
+  $('choices').disabled = base
+  $('run').disabled = base || (!queued && invalid)
   $('refresh').disabled = busy || ui.loading || !!ui.bankBusy
   $('checkBank').disabled = ui.loading || !ui.data || !!ui.bankBusy
   $('installBank').disabled = $('restoreBank').disabled = busy || $('checkBank').disabled
-  $('addOne').disabled = invalid
-  $('addAccounts').disabled = invalid || !route()?.accounts.length
-  $('addPeers').disabled = invalid || !route()?.model
+  const candidates = ui.data ? pickCandidates() : []
+  const anyChecked = [...ui.picks.values()].some((p) => p.checked)
+  $('addPicked').disabled = base || !candidates.length
+  $('pickSameModel').disabled = base || !route()
+  $('pickAll').disabled =
+    base || !ui.providers.some((p) => p.routes.some((r) => r.efforts.includes(value('effort'))))
+  $('pickClear').disabled = base || !anyChecked
   set('runText', queued ? '开始批量检测 · ' + queued + ' 项' : '开始检测')
   $('cancel').disabled = !!ui.active?.stopping
   set('cancel', ui.active?.stopping ? '正在停止…' : ui.active?.plan ? '取消整批' : '取消本次检测')
@@ -502,112 +821,134 @@ function sync() {
   show('clear', (ui.history.length > 0 || !!ui.historyWarning) && !busy)
   if (busy) show('clearConfirm', false)
   reportHeading()
-  const thread = value('mode') === 'thread'
-  set(
-    'modeHint',
-    thread
-      ? '每条以 Codex 桌面端交互身份发起独立对话，完成后释放并清理，不写入 Codex 聊天历史。'
-      : '按 Dubias 文档启动非交互式 codex exec，每条独立运行。',
-  )
-  set(
-    'cost',
-    '计划采样 ' +
-      ui.count +
-      ' 条，消耗所选路由额度。' +
-      (ui.count < 3 ? '仅显示排名，不计算概率。' : thread ? '对话被拒绝时提前停止。' : 'Dubias 不自动重试。'),
-  )
-  const plan = ui.active?.plan || (busy ? null : ui.queue)
-  if (plan?.length)
+  if (ui.data) updatePickSummary()
+  const concurrency = currentConcurrency()
+  if (busy) {
+    const active = ui.active
+    const planned = active.plan ? active.plan.reduce((n, t) => n + t.count, 0) : active.count
     set(
       'cost',
-      '按列表顺序检测 ' +
-        plan.length +
-        ' 项，计划采样 ' +
-        plan.reduce((n, t) => n + t.count, 0) +
-        ' 条，消耗各自路由额度。单项失败继续下一项。',
+      '本轮计划采样 ' +
+        planned +
+        ' 条，同时最多 ' +
+        (active.concurrency || concurrency) +
+        ' 条对话。已发出的请求仍可能计费。',
     )
-  else if (busy) set('cost', '本轮计划采样 ' + ui.active.count + ' 条。已发出的请求仍可能计费。')
+  } else if (queued) {
+    set(
+      'cost',
+      '按列表检测 ' +
+        queued +
+        ' 项，计划采样 ' +
+        ui.queue.reduce((n, t) => n + t.count, 0) +
+        ' 条，同时最多 ' +
+        concurrency +
+        ' 条对话，消耗各自供应商额度。单项失败继续下一项。',
+    )
+  } else {
+    set(
+      'cost',
+      '计划采样 ' +
+        ui.count +
+        ' 条，同时最多 ' +
+        Math.min(concurrency, ui.count) +
+        ' 条对话，消耗所选供应商额度。' +
+        (ui.count < 3 ? '仅显示排名，不计算概率。' : '对话被拒绝时停止该目标的后续采样。'),
+    )
+  }
   for (const button of document.querySelectorAll('[data-count]'))
     button.setAttribute('aria-pressed', Number(button.dataset.count) === ui.count ? 'true' : 'false')
 }
 function reportHeading() {
   const item = ui.history.find((r) => r.id === ui.selected)
   if (ui.data) set('bank', (item?.bank?.models || ui.data.library.count) + ' 个候选')
-  set('sampling', modeLabel(ui.active?.mode || item?.mode || value('mode')))
+  set('sampling', modeLabel(ui.active?.mode || item?.mode || 'thread'))
+  const selectedRoute = route()?.id || ''
   const different =
     item &&
-    (item.mode !== value('mode') ||
-      item.route !== value('route') ||
+    (item.mode !== 'thread' ||
+      item.route !== selectedRoute ||
       item.expected !== expectedModel() ||
       item.count !== ui.count ||
       item.effort !== value('effort') ||
-      item.accountRef !== value('account') ||
+      (item.accountRef || '') !== (value('account') || '') ||
       item.timeout !== Number(value('timeout')) ||
       item.id !== ui.history[0]?.id)
   set('reportTitle', different ? '历史报告 · ' + timeString(item.started) : '指纹报告')
 }
 function referenceHint() {
   if (!ui.data) return
-  show('customBox', value('expected') === 'custom')
+  const r = route()
   const model = expectedModel()
   const models = ui.data.library.models
-  const shared = !models.some((r) => r.id === 'gpt-6.1-sol')
-  const ref = models.find((r) => r.id === (shared && model === 'gpt-6.1-sol' ? 'gpt-6-astra' : model))
-  const hint = !model
-    ? '请按中转站的标注选择或输入型号。'
-    : !validName()
-      ? '请输入有效的 GPT 型号。'
-      : !ref
-        ? '参考库未收录此型号，仅显示相近候选。'
-        : shared && ref.id === 'gpt-6-astra'
-          ? '该型号与另一个 GPT 版本共用参考指纹。'
-          : ref.efforts.length && !ref.efforts.includes(value('effort'))
-            ? '参考样本的推理强度为 ' + ref.efforts.join('、') + '。'
-            : ''
-  const differs = validName() && route()?.model && route().model.toLowerCase() !== model
-  const help = differs ? '仅更改比对型号，请求仍发往 ' + route().id + '。' + hint : hint
-  set('expectedHint', help)
-  show('expectedHint', !!help)
-  $('expectedHint').classList.toggle('warn', !!differs || (!!model && !ref))
+  const shared = !models.some((x) => x.id === 'gpt-6.1-sol')
+  const ref = models.find((x) => x.id === (shared && model === 'gpt-6.1-sol' ? 'gpt-6-astra' : model))
+  const hint = !r
+    ? value('route')
+      ? '该供应商没有检测到可用的 GPT 型号，请选择其他供应商。'
+      : '请先选择供应商。'
+    : !ref
+      ? '参考库未收录此型号，仅显示相近候选。'
+      : shared && ref.id === 'gpt-6-astra'
+        ? '该型号与另一个 GPT 版本共用参考指纹。'
+        : ref.efforts.length && !ref.efforts.includes(value('effort'))
+          ? '参考样本的推理强度为 ' + ref.efforts.join('、') + '。'
+          : ''
+  set('expectedHint', hint)
+  show('expectedHint', !!hint)
+  $('expectedHint').classList.toggle('warn', !!r && !ref)
+  renderPicks()
   sync()
 }
-function chooseRoute() {
+function syncRouteOptions(restore = null) {
   const r = route()
-  listModels(r)
-  show('accountBox', !!r && !r.group)
-  set('routeType', r?.group ? '路由组' : '单站检测')
+  const prevAccount = restore && 'account' in restore ? restore.account : value('account')
+  const prevEffort = restore && 'effort' in restore ? restore.effort : value('effort')
+  show('accountBox', !!r)
   if (!r) {
-    set('routeHint', '未找到可用 GPT 路由')
     options('account', [])
     options('effort', [])
-    set('expectedHint', '')
-    return sync()
+    set('accountHint', '')
+    show('accountHint', false)
+    set(
+      'routeHint',
+      value('route') ? '该供应商没有检测到可用的 GPT 型号，请选择其他供应商。' : '未找到可用 GPT 供应商',
+    )
+    set('routeType', value('route') ? 'GPT' : '单站检测')
+    referenceHint()
+    return
   }
-  set(
-    'routeHint',
-    r.group
-      ? '组内可能切换站点。核查单站时请直接选择供应商。'
-      : r.label === r.id
-        ? '将使用所选供应商的 GPT 路由。'
-        : r.label,
-  )
   const items = r.accounts.map((a) => [a.id, a.label])
   options('account', [['', '按 Magpie 策略分配'], ...items])
-  if (items.length === 1) $('account').value = items[0][0]
+  if (prevAccount && r.accounts.some((a) => a.id === prevAccount)) $('account').value = prevAccount
+  else if (items.length === 1) $('account').value = items[0][0]
+  else $('account').value = ''
   set('accountHint', !items.length ? '没有可指定的账号，将按供应商策略分配。' : '')
   show('accountHint', !items.length)
   options(
     'effort',
     r.efforts.map((e) => [e, e]),
   )
+  if (r.efforts.includes(prevEffort)) $('effort').value = prevEffort
+  const p = provider(r.provider)
+  set('routeHint', providerName(r.provider) + ' · 检测到 ' + p.routes.length + ' 个 GPT 型号。')
+  set('routeType', '单站检测')
   referenceHint()
+}
+function chooseProvider() {
+  listModels(value('route'))
+  syncRouteOptions()
+}
+function chooseModel() {
+  syncRouteOptions()
 }
 async function refresh() {
   if (ui.loading || ui.active) return
-  const previous = route()?.id,
-    oldExpected = expectedModel(),
+  const previousProvider = value('route'),
+    oldRoute = route()?.id || '',
     oldEffort = value('effort'),
     oldAccount = value('account')
+  const firstLoad = !ui.data
   ui.loading = true
   sync()
   err()
@@ -616,32 +957,39 @@ async function refresh() {
   try {
     const data = await api('bootstrap')
     ui.data = data
+    ui.providers = buildProviders(data.routes)
     ui.bankMessage = ''
     renderBank()
-    if (!data.routes.length && !data.issues.length)
-      data.issues.push('未找到可用的 GPT 路由。请先在 Magpie 中启用 GPT 供应商。')
-    const provider = params.get('provider')
-    const preferred =
-      data.routes.find((r) => r.id === previous) ||
-      data.routes.find((r) => r.provider === provider) ||
-      data.routes.find((r) => r.id === data.current) ||
-      data.routes[0]
+    if (!ui.providers.length && !data.issues.length)
+      data.issues.push('未找到可用的 GPT 供应商。请先在 Magpie 中启用带 GPT 型号的供应商。')
+    if (firstLoad) {
+      $('concurrency').value = String(data.defaultConcurrency || 3)
+      ui.concurrency = currentConcurrency()
+    }
+    const wanted = params.get('provider')
+    const wantedMissing = !previousProvider && wanted && !ui.providers.some((p) => p.id === wanted)
+    const currentProvider = ui.providers.find((p) => p.routes.some((r) => r.id === data.current))
+    const preferred = wantedMissing
+      ? null
+      : ui.providers.find((p) => p.id === previousProvider) ||
+        ui.providers.find((p) => p.id === wanted) ||
+        currentProvider ||
+        ui.providers[0]
     options(
       'route',
-      data.routes.map((r) => [r.id, r.id + (r.id === data.current ? ' · 当前' : '')]),
+      ui.providers.map((p) => [
+        p.id,
+        p.name + (p.routes.some((r) => r.id === data.current) ? ' · 当前' : ''),
+      ]),
     )
-    if (preferred) $('route').value = preferred.id
-    if (!previous && provider && !data.routes.some((r) => r.provider === provider)) {
+    if (wantedMissing) {
       $('route').prepend(new Option('未找到该供应商的 GPT 路由，请手动选择', ''))
       $('route').value = ''
-    }
-    chooseRoute()
-    if (previous && previous === preferred?.id) {
-      setModel(oldExpected)
-      if (preferred.efforts.includes(oldEffort)) $('effort').value = oldEffort
-      if (!oldAccount || preferred.accounts.some((a) => a.id === oldAccount)) $('account').value = oldAccount
-      referenceHint()
-    }
+    } else if (preferred) $('route').value = preferred.id
+    else $('route').value = ''
+    const same = previousProvider === preferred?.id
+    listModels(value('route'), same ? oldRoute : '')
+    syncRouteOptions({ account: same ? oldAccount : '', effort: oldEffort })
     set('bank', data.library.count + ' 个候选')
     set(
       'versions',
@@ -667,6 +1015,7 @@ async function refresh() {
     if (data.autoCheckUpdates && !data.updating) void manageBank('check')
   } catch (e) {
     ui.data = null
+    ui.providers = []
     set('connection', '未连接')
     err(e.message)
   } finally {
@@ -700,9 +1049,10 @@ function reportBody(item, root) {
   verdict.append(el('h3', item.title), el('p', item.detail))
   root.append(verdict)
   const meta = el('div', null, 'meta')
+  const place = item.group ? item.route : providerName((item.route || '').split('/')[0])
   meta.append(
-    '路由 ',
-    el('strong', item.route),
+    '供应商 ',
+    el('strong', place),
     ' · 标称 ',
     el('strong', item.expected),
     ' · ' + item.effort + ' · ' + accountText(item),
@@ -796,33 +1146,47 @@ function actionButton(label, fn) {
   return b
 }
 function loadSettings(item, message) {
-  const r = ui.data?.routes.find((x) => x.id === item.route)
   if (ui.active || ui.loading || ui.bankBusy || ui.queue.length) {
     message.textContent = '请先等任务结束，并清空或完成待测列表。'
     return
   }
-  if (
-    !r ||
-    !r.efforts.includes(item.effort) ||
-    (item.pinned && !r.accounts.some((a) => a.id === item.accountRef)) ||
-    !Array.from($('timeout').options).some((o) => Number(o.value) === item.timeout)
-  ) {
-    message.textContent = '原路由、账号或参数已不可用，请刷新路由并手动选择。'
+  const r = ui.data?.routes.find((x) => x.id === item.route)
+  const p = r && !r.group && r.model ? provider(r.provider) : null
+  if (!p || !p.routes.some((x) => x.id === r.id)) {
+    message.textContent = '旧记录的供应商或型号已不在当前检测列表中，请手动选择。'
     return
   }
-  $('route').value = item.route
-  chooseRoute()
-  $('mode').value = item.mode
-  $('account').value = item.accountRef || ''
+  if (r.model.toLowerCase() !== String(item.expected || '').toLowerCase()) {
+    message.textContent = '旧记录的标称型号与当前检测到的型号不同，无法直接载入。'
+    return
+  }
+  if (
+    !r.efforts.includes(item.effort) ||
+    (item.pinned && !r.accounts.some((a) => a.id === item.accountRef)) ||
+    ![1, 2, 3].includes(item.count) ||
+    !Array.from($('timeout').options).some((o) => Number(o.value) === item.timeout)
+  ) {
+    message.textContent = '原账号或参数已不可用，请刷新并手动选择。'
+    return
+  }
+  $('route').value = p.id
+  listModels(p.id, r.id)
+  syncRouteOptions({ account: item.pinned ? item.accountRef : '', effort: item.effort })
+  $('account').value = item.pinned ? item.accountRef : ''
   $('effort').value = item.effort
   $('timeout').value = item.timeout
-  setModel(item.expected)
   ui.count = item.count
-  referenceHint()
+  sync()
   renderReport(item)
   changeTab(false)
   $('route').focus()
-  note('已载入设置。确认后点击开始检测。')
+  if (item.mode === 'exec') {
+    message.textContent = '旧记录使用旧版 codex exec 采样；已载入其余设置，当前仅支持 Codex 桌面端对话。'
+    note('已载入其余设置。当前仅支持 Codex 桌面端对话。')
+  } else {
+    message.textContent = '已载入设置。确认后点击开始检测。'
+    note('已载入设置。确认后点击开始检测。')
+  }
 }
 function expandHistory(entry, item) {
   const pane = entry.querySelector('.savedReport')
@@ -862,6 +1226,10 @@ function historyEntry(item) {
   const label = el('summary')
   const title = el('span', null, 'historyMain')
   const heading = historyHeading(item)
+  if (!item.group) {
+    const place = providerName((item.route || '').split('/')[0])
+    if (place) heading.target = place + (item.accountRef ? ' · ' + item.accountRef.slice(0, 4) : '')
+  }
   title.append(
     el('strong', heading.target + ' − ' + heading.model + ' − '),
     el('b', heading.score, heading.measured ? 'score' : 'noScore'),
@@ -908,6 +1276,7 @@ function renderHistory(force = false) {
       (!query ||
         [
           r.route,
+          providerName((r.route || '').split('/')[0]),
           r.expected,
           displayTarget(r),
           r.title,
@@ -979,26 +1348,76 @@ function applyState(data) {
   sync()
   if (ui.active) {
     renderReport(null)
-    const p = ui.active.progress
-    set(
-      'jobTitle',
-      ui.active.stopping
-        ? '正在停止采样'
-        : p?.stage === 'scoring'
+    const active = ui.active
+    const targets = active.targets || []
+    const plan = active.plan
+    const running = targets.filter((t) => t.state === 'running')
+    const scoring = targets.filter((t) => t.state === 'scoring')
+    const activeSamples = running.reduce((n, t) => n + (t.progress?.active || 0), 0)
+    if (active.stopping) set('jobTitle', '正在停止采样')
+    else if (plan) {
+      const done = ui.history.filter((x) => x.batchId === active.id).length
+      set(
+        'jobTitle',
+        scoring.length && !running.length
+          ? 'Dubias 本地评分中'
+          : running.length
+            ? '批量检测中 · 同时进行 ' + activeSamples + ' 条对话'
+            : '批量检测中 · 已完成 ' + done + ' / ' + plan.length,
+      )
+    } else {
+      const t = targets[0] || active
+      const p = t.progress
+      set(
+        'jobTitle',
+        t.state === 'scoring' || p?.stage === 'scoring'
           ? 'Dubias 本地评分中'
           : p?.stage === 'sampling'
-            ? '桌面端对话 ' + p.index + ' / ' + ui.active.count
-            : modeLabel(ui.active.mode) + ' 采样中',
-    )
-    set(
-      'jobTarget',
-      (ui.active.plan ? '第 ' + ui.active.index + ' / ' + ui.active.plan.length + ' 项 · ' : '') +
-        ui.active.route +
-        ' · ' +
-        ui.active.count +
-        ' 条样本 · ' +
-        ui.active.effort,
-    )
+            ? '桌面端对话 · 已完成 ' +
+              p.done +
+              ' / ' +
+              t.count +
+              (p.active > 1 ? ' · 进行中 ' + p.active + ' 条' : '')
+            : 'Codex 桌面端对话采样中',
+      )
+    }
+    if (plan) {
+      const busyTargets = targets.filter((t) => t.state === 'running' || t.state === 'scoring')
+      set(
+        'jobTarget',
+        busyTargets.length
+          ? '同时进行：' +
+              busyTargets
+                .slice(0, 3)
+                .map((t) =>
+                  [providerName((t.route || '').split('/')[0]), t.expected, accountText(t)].join(' · '),
+                )
+                .join('、') +
+              (busyTargets.length > 3 ? ' 等 ' + busyTargets.length + ' 项' : '') +
+              ' · 进行中 ' +
+              activeSamples +
+              ' 条对话 / 上限 ' +
+              active.concurrency +
+              ' 条'
+          : '共 ' +
+              plan.length +
+              ' 项 · 同时对话上限 ' +
+              active.concurrency +
+              ' 条 · 等待空闲对话',
+      )
+    } else {
+      const t = targets[0] || active
+      set(
+        'jobTarget',
+        [
+          providerName((t.route || '').split('/')[0]),
+          '标称 ' + t.expected,
+          t.count + ' 条样本',
+          t.effort,
+          accountText(t),
+        ].join(' · '),
+      )
+    }
     updateClock()
     ui.timer = setInterval(updateClock, 1000)
     ui.poll = setTimeout(poll, 1200)
@@ -1028,10 +1447,15 @@ async function run() {
   err()
   try {
     const batch = ui.queue.length > 0
-    const job = batch ? await api('batch', { items: ui.queue }) : await api('run', targetInput())
+    const concurrency = currentConcurrency()
+    const job = batch
+      ? await api('batch', { items: ui.queue, concurrency })
+      : await api('run', { ...targetInput(), concurrency })
     if (batch) {
       ui.queue = []
       set('queueHint', '')
+      clearPicks()
+      renderPicks()
       $('builder').open = false
       renderQueue()
     }
@@ -1045,6 +1469,7 @@ async function run() {
             total: job.plan.length,
             samples: job.plan.reduce((n, t) => n + t.count, 0),
             completed: 0,
+            concurrency: job.concurrency,
           }
         : null,
     })
@@ -1079,11 +1504,12 @@ async function copy(
   prompt = null,
 ) {
   if (!r) return
+  const place = r.group ? r.route : providerName((r.route || '').split('/')[0])
   const lines = [
     (ui.data?.demo ? '【模拟网关】' : '') + 'GPT 指纹检测 · ' + localTime(r.started),
     evidence(r),
-    '路由 ' +
-      r.route +
+    '供应商 ' +
+      place +
       ' · 标称 ' +
       r.expected +
       ' · 强度 ' +
@@ -1149,9 +1575,10 @@ async function copy(
     fallback.select()
   }
 }
-$('addOne').onclick = () => enqueue('one')
-$('addPeers').onclick = () => enqueue('peers')
-$('addAccounts').onclick = () => enqueue('accounts')
+$('addPicked').onclick = addPicks
+$('pickSameModel').onclick = pickSameModel
+$('pickAll').onclick = pickAll
+$('pickClear').onclick = pickClear
 $('emptyQueue').onclick = () => {
   ui.queue = []
   set('queueHint', '')
@@ -1161,13 +1588,20 @@ $('copyBatch').onclick = copyBatch
 $('checkBank').onclick = () => manageBank('check', true)
 $('installBank').onclick = () => manageBank('update')
 $('restoreBank').onclick = () => manageBank('restore')
-$('mode').onchange = sync
-$('route').onchange = chooseRoute
-$('expected').onchange = referenceHint
-$('customModel').oninput = referenceHint
+$('route').onchange = chooseProvider
+$('expected').onchange = chooseModel
 $('effort').onchange = referenceHint
-$('account').onchange = reportHeading
+$('account').onchange = () => {
+  syncCurrentPick()
+  renderPicks()
+  reportHeading()
+  sync()
+}
 $('timeout').onchange = reportHeading
+$('concurrency').onchange = () => {
+  ui.concurrency = currentConcurrency()
+  sync()
+}
 for (const b of document.querySelectorAll('[data-count]'))
   b.onclick = () => {
     ui.count = Number(b.dataset.count)
@@ -1207,15 +1641,17 @@ addEventListener('message', (event) => {
   const id = data.provider.id
   params.set('provider', id)
   if (!ui.data || ui.loading) return
-  const r = ui.data.routes.find((x) => x.provider === id)
-  if (!r) {
-    err('该供应商没有可用的 GPT 路由，请手动选择。')
+  const p = ui.providers.find((x) => x.id === id)
+  if (!p) {
+    err('该供应商没有检测到可用的 GPT 型号，请手动选择。')
     $('route').value = ''
-    chooseRoute()
+    listModels('')
+    syncRouteOptions()
     return
   }
   err()
-  $('route').value = r.id
-  chooseRoute()
+  $('route').value = p.id
+  listModels(p.id)
+  syncRouteOptions()
 })
 refresh()

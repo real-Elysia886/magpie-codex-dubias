@@ -12,7 +12,7 @@ export const historyRoot = join(
 )
 const maxBytes = 4 * 1024 * 1024
 const fields =
-  'id started finished pluginVersion codexVersion desktopBuild route mode expected count effort pinned accountRef group timeout batchId index total status title detail requested used rank calibrated transport attempted released sessionCount'.split(
+  'id started finished created pluginVersion codexVersion desktopBuild route mode expected count effort pinned accountRef group timeout batchId index total status title detail requested used rank calibrated transport attempted released sessionCount'.split(
     ' ',
   )
 const sampleFields = 'valid released anomalous state count expected ms error errorCode httpStatus'.split(' ')
@@ -106,16 +106,21 @@ export async function openHistory(root, port) {
     persistent: !!file,
     historyWarning: warning,
   }
-  async function persist(items = state.history) {
-    try {
-      await save(items)
-      state.historyWarning = ''
-      return true
-    } catch {
-      if (!unreadable)
-        state.historyWarning = '未能保存本机记录。新结果仅在当前进程中可用，请检查磁盘空间和目录权限。'
-      return false
-    }
+  let writing = Promise.resolve()
+  function persist(items = state.history) {
+    const job = writing.then(async () => {
+      try {
+        await save(items)
+        state.historyWarning = ''
+        return true
+      } catch {
+        if (!unreadable)
+          state.historyWarning = '未能保存本机记录。新结果仅在当前进程中可用，请检查磁盘空间和目录权限。'
+        return false
+      }
+    })
+    writing = job.catch(() => {})
+    return job
   }
   return { state, persist }
 }

@@ -1,8 +1,8 @@
 {
   "name": "magpie-codex-dubias",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
-  "description": "GPT 指纹检测：用原生 Codex CLI（默认 Codex 桌面端交互式身份，可通过只放行官方交互式编程客户端的中转站；也可用 Dubias 原版 codex exec）与 Dubias 在 Magpie 路由上检查换模、降智与模型指纹。GPT fingerprint checks via native Codex CLI (Codex Desktop interactive identity or codex exec) and Dubias on Magpie routes.",
+  "description": "GPT 指纹检测：用原生 Codex 桌面端交互式对话（codex app-server）在 Magpie 上检查换模、降智与模型指纹，支持多供应商并发批量检测与 Dubias 本机离线评分。GPT fingerprint checks via native Codex Desktop conversations (codex app-server) on Magpie providers, with concurrent multi-provider batch runs and offline Dubias scoring.",
   "license": "MIT",
   "main": "index.mjs",
   "files": [
@@ -34,8 +34,8 @@
   "magpie": {
     "name": "GPT 指纹检测 · Codex 桌面端",
     "summary": {
-      "zh": "用原生 Codex CLI（默认 Codex 桌面端交互式身份，可通过只放行官方交互式客户端的中转站；另有 Dubias 原版 exec）批量检查 GPT 指纹与换模/降智，本机离线评分并保留安全历史。",
-      "en": "Check GPT fingerprints on Magpie routes with the native Codex CLI: Codex Desktop interactive identity for relays that only allow the official interactive client, or Dubias codex exec. Offline local scoring, safe history, no stored keys."
+      "zh": "Codex Dubias：用原生 Codex 桌面端交互式对话（codex app-server）检查 Magpie 供应商的 GPT 指纹与换模/降智；只选供应商和检测到的 GPT 型号，可多选供应商并发批量检测，本机离线评分并保留安全历史。",
+      "en": "Codex Dubias: check GPT fingerprints on Magpie providers with native Codex Desktop conversations (codex app-server): pick providers and detected GPT models, batch multiple providers concurrently, score offline locally, and keep safe history."
     },
     "page": {
       "title": "Codex Dubias",
@@ -78,7 +78,6 @@
     "opencode",
     "opencode-plugin",
     "codex",
-    "codex-cli",
     "codex-desktop",
     "codex-app-server",
     "gpt",
@@ -88,7 +87,9 @@
     "dubias",
     "lmfpd",
     "relay",
-    "interactive-client"
+    "interactive-client",
+    "batch",
+    "concurrency"
   ],
   "author": "real-Elysia886 (https://github.com/real-Elysia886)",
   "repository": {

@@ -56,9 +56,7 @@ export function assess({ opts, analysis, rows, reference, rank, top, calibrated,
       return verdict(
         'failed',
         '上游限制了客户端',
-        opts.mode === 'thread'
-          ? 'HTTP 403。上游要求官方交互式编程客户端；本次按 Codex 桌面端身份发起的对话仍被拒绝，无法判断模型。请向供应商确认其允许的客户端和版本。'
-          : 'HTTP 403。上游要求官方交互式编程客户端，未接受 Dubias 的 codex exec，无法判断模型。请向供应商确认支持的客户端和版本。',
+        'HTTP 403。上游要求官方交互式编程客户端；本次按 Codex 桌面端身份发起的对话仍被拒绝，无法判断模型。请向供应商确认其允许的客户端和版本。',
       )
     const errors = new Set(rows.map((row) => row.error))
     const detail = errors.size === 1 && rows[0].error ? rows[0].error : '请查看各条样本的失败原因。'
@@ -206,7 +204,7 @@ export async function summarize(report, opts, signal, readTrace = routeTrace) {
   const rows = await Promise.all(
     round.samples.map(async (s, i) => {
       const trace = await readTrace(opts, s, signal)
-      const failure = valid(s) ? null : classifyError(s.error, trace?.httpStatus, opts.mode)
+      const failure = valid(s) ? null : classifyError(s.error, trace?.httpStatus)
       return {
         valid: valid(s),
         released: thread ? s.released === true : undefined,
@@ -244,6 +242,9 @@ export async function summarize(report, opts, signal, readTrace = routeTrace) {
         (opts.count - rows.length) +
         ' 条未发起。',
     )
+  const stopped = rows.flatMap((r, i) => (r.errorCode === 'stopped-early' ? [i + 1] : []))
+  if (stopped.length)
+    warnings.push('第 ' + stopped.join('、') + ' 条对话因同组另一条样本失败而停止，未采用其回答。')
   const marked = abnormal.flatMap((x, i) => (x ? [i + 1] : []))
   if (marked.length)
     warnings.push(

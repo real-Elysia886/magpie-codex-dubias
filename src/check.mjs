@@ -15,8 +15,8 @@ try {
     encoding: 'utf8',
     timeout: 15000,
   })
-  if (!help.includes('--codex-cli-path') || !help.includes('--json'))
-    throw new CheckError('检测器版本没有提供所需的 CLI 参数。')
+  if (!help.includes('--input') || !help.includes('--json') || !help.includes('--no-update-check'))
+    throw new CheckError('检测器版本没有提供所需的离线评分参数。')
   console.log(
     '已识别原生 Codex CLI。参考库 ' +
       bank.date +
@@ -34,11 +34,13 @@ try {
         'Magpie 端口 ' +
           gatewayPort +
           ' · ' +
-          view.routes.length +
-          ' 条可选路由 · 当前路由 ' +
+          view.providers.length +
+          ' 家供应商 · ' +
+          view.providers.reduce((n, p) => n + p.models.length, 0) +
+          ' 个 GPT 型号 · 当前路由 ' +
           (view.current || '请在页面选择'),
       )
-      if (!view.hasAccounts) console.log('暂时无法读取账号列表，可按路由检测。')
+      if (!view.hasAccounts) console.log('暂时无法读取账号列表，可按供应商策略分配。')
     } catch (e) {
       console.warn(e instanceof CheckError ? e.message : '无法读取 Magpie 目录，稍后在插件中刷新。')
     }

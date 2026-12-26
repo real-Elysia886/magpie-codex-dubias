@@ -56,3 +56,35 @@ test('a failed write preserves the previous good report',async t=>{
   assert.match(db.state.historyWarning,/未能保存/)
   assert.deepEqual(JSON.parse(await readFile(file,'utf8')).reports,[first])
 })
+test('legacy exec reports still load and persist while other modes are rejected',async t=>{
+  const {dir,file}=await fixture(t)
+  const legacy={...row(0),mode:'exec',route:'group/100',group:true,pinned:false,desktopBuild:undefined}
+  delete legacy.desktopBuild
+  delete legacy.accountRef
+  const live={...row(1),mode:'thread',route:'group/100',group:true,pinned:false,desktopBuild:undefined}
+  delete live.desktopBuild
+  delete live.accountRef
+  await writeFile(file,JSON.stringify({schema:1,reports:[legacy,live]}))
+  const db=await openHistory(dir,1025)
+  assert.equal(db.state.historyWarning,'')
+  assert.deepEqual(db.state.history.map(r=>r.mode),['exec','thread'])
+  assert.equal(db.state.history[0].route,'group/100')
+  assert.equal(db.state.history[0].group,true)
+  assert.ok(await db.persist([legacy]))
+  assert.equal(JSON.parse(await readFile(file,'utf8')).reports[0].mode,'exec')
+  await writeFile(file,JSON.stringify({schema:1,reports:[{...row(0),mode:'api'}]}))
+  const broken=await openHistory(dir,1025)
+  assert.match(broken.state.historyWarning,/无法读取/)
+  assert.deepEqual(broken.state.history,[])
+})
+test('concurrent persist calls are serialized so the last write wins cleanly',async t=>{
+  const {dir,file}=await fixture(t)
+  const db=await openHistory(dir,1025)
+  const first={...row(0),title:'first'}
+  const second={...row(1),title:'second'}
+  const [a,b]=await Promise.all([db.persist([first]),db.persist([second])])
+  assert.equal(a,true)
+  assert.equal(b,true)
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')).reports,[second])
+  assert.deepEqual(await readdir(dir),['reports-1025.json'])
+})

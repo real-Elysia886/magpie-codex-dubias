@@ -137,10 +137,35 @@ try {
     group = catalog.routes.find((r) => r.id.startsWith('group/'))
   assert.equal(single.accounts.length, 1)
   assert.ok(group)
+  assert.ok(
+    catalog.providers.some((p) => p.id === 'relay-test' && p.models.includes(ROUTE)),
+    JSON.stringify(catalog.providers),
+  )
+  assert.ok(catalog.providers.every((p) => p.models.every((id) => !id.startsWith('group/'))))
+  assert.ok(!catalog.providers.some((p) => p.id === group.id || p.models.includes(group.id)))
   assert.equal(mock.calls.length, 0)
   console.log(
-    '✓ Real Magpie loaded the local plugin, only read the catalog, and found the dummy provider, key and group.',
+    '✓ Real Magpie loaded the local plugin, only read the catalog, and found the dummy provider, key and detected GPT model.',
   )
+  const groupReply = await fetch(base(pagePort) + '/api/run', {
+    method: 'POST',
+    headers: {
+      'X-Dubias-Session': token,
+      Origin: 'null',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      route: group.id,
+      expected: model,
+      count: 1,
+      timeout: 45,
+      effort: 'low',
+      concurrency: 1,
+    }),
+  })
+  assert.equal(groupReply.status, 400)
+  assert.match((await groupReply.json()).error, /请选择具体供应商和检测到的 GPT 型号/)
+  assert.equal(mock.calls.length, 0)
   if (mode === '--browser') {
     const readline = createInterface({ input: process.stdin, output: process.stdout })
     try {
@@ -153,15 +178,15 @@ try {
     console.log('Local fixture calls from UI: ' + mock.calls.length)
   } else await verifyRuns()
   async function verifyRuns() {
-    async function run(route, account, count, mode = 'exec') {
+    async function run(route, account, count, concurrency = 1) {
       const job = await api('run', {
-        mode,
         route,
         account,
         expected: model,
         count,
         timeout: 45,
         effort: 'low',
+        concurrency,
       })
       const end = Date.now() + 180000
       let state = await api('state')
@@ -171,72 +196,62 @@ try {
       }
       const out = state.history[0]
       assert.equal(out.id, job.id)
-      assert.equal(out.mode, mode)
-      assert.equal(out.transport, mode === 'exec' ? 'codex-cli' : 'codex-app-server', JSON.stringify(out))
+      assert.equal(job.mode, 'thread')
+      assert.equal(job.concurrency, concurrency)
+      assert.equal(out.mode, 'thread')
+      assert.equal(out.transport, 'codex-app-server', JSON.stringify(out))
       return out
     }
-    const full = await run(ROUTE, single.accounts[0].id, 3)
+    const full = await run(ROUTE, single.accounts[0].id, 3, 3)
     assert.equal(
       full.status,
       'match',
       JSON.stringify({ result: full.title, rows: full.rows, requests: mock.requests }),
     )
-    assert.ok(full.rows.every((r) => r.trace?.pinOK && r.trace.model === ROUTE))
+    assert.equal(full.used, 3)
+    assert.equal(full.attempted, 3)
+    assert.equal(full.released, 3)
+    assert.ok(full.rows.every((r) => r.trace?.pinOK && r.trace.model === ROUTE && r.released))
     assert.equal(mock.calls.length, 3)
     assert.ok(mock.calls.every((c) => c.model === model && c.pin === undefined && c.challenge && c.auth))
     console.log(
-      '✓ Three native Codex samples via the actual Magpie gateway. Magpie stripped the account pin and verified all three traces.',
+      '✓ Three concurrent native Codex Desktop conversations via the actual Magpie gateway. Magpie stripped the account pin and verified all three traces.',
     )
-    const short = await run(group.id, '', 1)
-    assert.equal(short.status, 'partial', JSON.stringify(short.rows))
-    assert.equal(short.rows[0].trace?.model, ROUTE)
-    assert.equal(short.rows[0].trace.asked, group.id)
-    assert.equal(mock.calls.length, 4)
-    console.log('✓ A separate group request resolved to the expected provider and gave no probability.')
     mock.behavior.denial = { status: 403, type: 'permission_error', message: CLIENT_RESTRICTION }
-    const denied = await run(ROUTE, single.accounts[0].id, 3)
-    assert.equal(denied.status, 'failed')
+    const denied = await run(ROUTE, single.accounts[0].id, 3, 1)
+    assert.equal(denied.status, 'failed', JSON.stringify(denied))
     assert.equal(denied.title, '上游限制了客户端')
     assert.equal(denied.used, 0)
-    assert.equal(denied.rows.length, 3)
-    assert.ok(denied.rows.every((row) => row.state === 'failed'))
-    assert.ok(denied.rows.every((row) => row.errorCode === 'interactive-client-only'))
-    assert.ok(denied.rows.every((row) => !row.trace.matchedRoute))
-    assert.ok(denied.rows.every((row) => row.httpStatus === 403))
-    assert.ok(denied.rows.every((row) => row.trace.pinOK === true))
-    assert.equal(denied.rows[0].errorCode, 'interactive-client-only', JSON.stringify(denied.rows))
+    assert.equal(denied.attempted, 1)
+    assert.equal(denied.released, 1)
+    assert.equal(denied.rows.length, 1)
+    assert.equal(denied.rows[0].state, 'failed')
+    assert.equal(denied.rows[0].errorCode, 'interactive-client-only')
     assert.equal(denied.rows[0].httpStatus, 403)
-    assert.equal(denied.rows[0].trace?.model, ROUTE, JSON.stringify(denied.rows))
-    assert.equal(mock.calls.length, 7)
+    assert.equal(denied.rows[0].trace?.model, ROUTE)
+    assert.equal(denied.rows[0].trace?.pinOK, true)
+    assert.equal(denied.rows[0].trace?.matchedRoute, false)
+    assert.equal(denied.rows[0].trace?.asked, ROUTE)
+    assert.ok(denied.warnings.some((w) => w.includes('2 条未发起')))
+    assert.equal(mock.calls.length, 4)
+    assert.equal(mock.calls[3].desktop, true)
+    assert.equal(mock.calls[3].originator, 'Codex Desktop')
+    assert.doesNotMatch(JSON.stringify(denied), /RELAY-TEST|codex exec/)
     console.log(
-      '✓ Three HTTP 403 samples identified as an interactive client restriction. Every failed route and pin was verified.',
+      '✓ Desktop chat via Magpie at concurrency 1: 403 identified as interactive client restriction, confirmed route and pin, one release, two unsent probes.',
     )
-    const limited = await run(ROUTE, single.accounts[0].id, 3, 'thread')
-    assert.equal(limited.title, '上游限制了客户端', JSON.stringify(limited))
-    assert.equal(limited.used, 0)
-    assert.equal(limited.attempted, 1)
-    assert.equal(limited.released, 1)
-    assert.equal(limited.rows[0].httpStatus, 403)
-    assert.equal(limited.rows[0].trace?.model, ROUTE)
-    assert.equal(limited.rows[0].trace?.pinOK, true)
-    assert.equal(limited.rows[0].trace?.matchedRoute, false)
-    assert.equal(mock.calls.length, 8)
-    assert.equal(mock.calls[7].desktop, true)
-    assert.equal(mock.calls[7].originator, 'Codex Desktop')
-    assert.doesNotMatch(JSON.stringify(limited), /RELAY-TEST|codex exec/)
-    console.log('✓ Interactive desktop chat via Magpie: 403, confirmed pin and release, two unsent probes.')
     mock.behavior.denial = null
     // The relay now rejects anything that is not the Codex Desktop client. Only Magpie's
-    // pass-through of originator, User-Agent and Version lets the interactive mode through.
+    // pass-through of originator, User-Agent and Version lets the desktop conversation through.
     mock.behavior.requireDesktop = true
-    const chats = await run(ROUTE, single.accounts[0].id, 3, 'thread')
+    const chats = await run(ROUTE, single.accounts[0].id, 3, 3)
     assert.equal(chats.status, 'match', JSON.stringify(chats))
     assert.equal(chats.sessionCount, 3)
     assert.equal(chats.released, 3)
     assert.equal(chats.used, 3)
     assert.match(chats.desktopBuild, /^\d{1,4}\.\d{1,6}\.\d{1,8}$/)
     assert.ok(chats.rows.every((r) => r.trace?.pinOK && r.trace.model === ROUTE && r.released))
-    assert.equal(mock.calls.length, 11)
+    assert.equal(mock.calls.length, 7)
     assert.ok(
       mock.calls
         .slice(-3)
@@ -258,7 +273,7 @@ try {
     )
     mock.behavior.requireDesktop = false
     console.log(
-      '✓ Three desktop-identity ephemeral conversations in real Magpie → desktop-only relay accepted, three pinned routes, three releases and cleanup, local Dubias ranking.',
+      '✓ Three concurrent desktop-identity ephemeral conversations in real Magpie → desktop-only relay accepted, three pinned routes, three releases and cleanup, local Dubias ranking.',
     )
     const state=await api('state')
     assert.equal(state.historyWarning,'')
@@ -266,7 +281,7 @@ try {
     const file=join(env.LOCALAPPDATA,'magpie-codex-dubias','history','reports-'+pagePort+'.json')
     const disk=await readFile(file,'utf8')
     const saved=JSON.parse(disk).reports
-    assert.equal(saved.length,5)
+    assert.equal(saved.length,3)
     assert.equal(saved[0].id,chats.id)
     assert.equal(saved[0].started,chats.started)
     assert.deepEqual(saved[0].candidates,chats.candidates)
@@ -274,11 +289,11 @@ try {
     assert.doesNotMatch(disk,/local-dummy|RELAY-TEST|transportSessionId|accountTag/)
     assert.ok(mock.calls.every(c=>!c.session || !disk.includes(c.session)))
     await api('history/remove',{id:chats.id})
-    assert.equal(JSON.parse(await readFile(file,'utf8')).reports.length,4)
+    assert.equal(JSON.parse(await readFile(file,'utf8')).reports.length,2)
     await api('clear',{})
     await assert.rejects(readFile(file),{code:'ENOENT'})
-    assert.equal(mock.calls.length,11)
-    console.log('✓ Five timestamped reports on disk; single removal and clear persisted. No more samples sent.')
+    assert.equal(mock.calls.length,7)
+    console.log('✓ Three timestamped reports on disk; single removal and clear persisted. No more samples sent.')
   }
 } finally {
   if (running) {

@@ -12,6 +12,8 @@ export const PLUGIN_VERSION = JSON.parse(
 export const DEFAULT_PORT = 37651
 export const DEFAULT_GATEWAY = 3425
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+export const DEFAULT_CONCURRENCY = 3
+export const MAX_CONCURRENCY = 6
 // The official Codex Desktop app runs the same `codex app-server` binary over stdio and
 // introduces itself with this exact clientInfo name and the app's own build as its version.
 // Relays that serve only the official interactive client recognize that identity.
@@ -234,7 +236,8 @@ export function libraryInfo(data, version, entry, bankPath) {
   }
 }
 
-export function makeConfig({ gatewayPort, route, pin, effort, mode = 'exec', codexVersion = '' }) {
+export function makeConfig({ gatewayPort, route, pin, effort, mode = 'thread', codexVersion = '' }) {
+  if (mode !== 'thread') throw new Error('仅支持 Codex 桌面端对话')
   if (!safeRoute(route) || !EFFORTS.includes(effort)) throw new Error('无效的 Codex 参数')
   const headers = {}
   if (pin) {
@@ -244,10 +247,8 @@ export function makeConfig({ gatewayPort, route, pin, effort, mode = 'exec', cod
   }
   // The Codex Desktop app adds these two headers to every turn it sends. Relays that accept
   // only the interactive desktop client may look for them alongside its originator and UA.
-  if (mode === 'thread') {
-    if (codexVersionRe.test(codexVersion)) headers.version = codexVersion
-    if (/^[\x20-\x7e]+$/.test(route)) headers['x-codex-routing-hint'] = 'model=' + route
-  }
+  if (codexVersionRe.test(codexVersion)) headers.version = codexVersion
+  if (/^[\x20-\x7e]+$/.test(route)) headers['x-codex-routing-hint'] = 'model=' + route
   return stringify({
     model: route,
     model_provider: 'magpie',

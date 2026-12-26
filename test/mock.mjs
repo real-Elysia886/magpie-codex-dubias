@@ -23,6 +23,8 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
     sessions = new Map(),
     unknown = [],
     requests = []
+  let active = 0,
+    peakActive = 0
   const srv = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     requests.push(url.pathname)
@@ -41,11 +43,19 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
     if (url.pathname === '/v1/magpie/accounts' && req.method === 'GET')
       return json({
         data: [
-          { provider: 'relay-test', pin: PIN, label: '测试密钥', on: true, models: ['gpt-6.3-astra'] },
+          {
+            provider: 'relay-test',
+            providerName: 'Relay Test',
+            pin: PIN,
+            label: '测试密钥',
+            on: true,
+            models: ['gpt-6.3-astra'],
+          },
           ...(multi
             ? [
                 {
                   provider: 'relay-test',
+                  providerName: 'Relay Test',
                   pin: 'relay-test/sample-02',
                   label: '第二账号',
                   on: true,
@@ -53,6 +63,7 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
                 },
                 {
                   provider: 'relay-next',
+                  providerName: 'Relay Next',
                   pin: 'relay-next/sample-01',
                   label: '另一站',
                   on: true,
@@ -62,12 +73,20 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
             : []),
           {
             provider: 'relay-test',
+            providerName: 'Relay Test',
             pin: 'relay-test/off',
             label: '已禁用',
             on: false,
             models: ['gpt-6.3-astra'],
           },
-          { provider: 'second', pin: 'second/unused', label: '测试二', on: true, models: ['gpt-6.2-sol'] },
+          {
+            provider: 'second',
+            providerName: 'Second Relay',
+            pin: 'second/unused',
+            label: '测试二',
+            on: true,
+            models: ['gpt-6.2-sol'],
+          },
         ],
       })
     if (url.pathname === '/v1/magpie/route' && req.method === 'GET') {
@@ -78,6 +97,18 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
       unknown.push([req.method, url.pathname])
       return json({ error: { message: 'Mock endpoint not implemented' } }, 404)
     }
+    active++
+    peakActive = Math.max(peakActive, active)
+    let released = false,
+      call = null
+    const release = () => {
+      if (released) return
+      released = true
+      active--
+      if (call) call.finishedAt = Date.now()
+    }
+    res.once('finish', release)
+    res.once('close', release)
     const chunks = []
     for await (const b of req) chunks.push(b)
     let buffer = Buffer.concat(chunks)
@@ -100,7 +131,7 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
     try {
       turnSource = JSON.parse(req.headers['x-codex-turn-metadata'] || '{}').thread_source || ''
     } catch {}
-    calls.push({
+    call = {
       model,
       pin,
       session,
@@ -118,12 +149,20 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
       routingHint: req.headers['x-codex-routing-hint'] || '',
       turnSource,
       bodyOriginator: body.client_metadata?.originator || '',
-    })
+      startedAt: Date.now(),
+      finishedAt: null,
+      activeAtStart: active,
+    }
+    calls.push(call)
     if (hold) return
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
     const resolved = model === GROUP ? ROUTE : model
+    const chosen =
+      typeof behavior.denial === 'function'
+        ? behavior.denial({ model, pin, session, headers: req.headers })
+        : behavior.denial
     const denial =
-      behavior.denial ||
+      chosen ||
       (behavior.requireDesktop && !desktop
         ? { status: 403, type: 'permission_error', message: CLIENT_RESTRICTION }
         : null)
@@ -188,6 +227,12 @@ export async function mockGateway({ hold = false, delay = 0, invalid = false, mu
     unknown,
     requests,
     behavior,
+    get active() {
+      return active
+    },
+    get peakActive() {
+      return peakActive
+    },
     close: () => {
       srv.close()
       srv.closeAllConnections()

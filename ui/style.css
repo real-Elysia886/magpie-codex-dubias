@@ -733,6 +733,72 @@ summary {
 #queued {
   margin-left: 6px;
 }
+.picks {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pickRow {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.pickHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pickHead input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.pickHead input[type='checkbox']:disabled {
+  cursor: default;
+}
+.pickName {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pickHead .chip {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.pickFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 7px;
+}
+.pickFields select {
+  height: 32px;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.pickFields select:first-child {
+  font-family: var(--mono);
+}
+.pickActions {
+  margin-bottom: 6px;
+}
+.pickActions .textbtn {
+  background: none;
+  color: var(--muted);
+}
+#pickSummary:empty {
+  display: none;
+}
 .actions {
   display: flex;
   gap: 6px;

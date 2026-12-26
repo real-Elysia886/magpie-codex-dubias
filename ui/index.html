@@ -27,13 +27,7 @@
     <section class="panel settings" aria-labelledby="settingsTitle">
       <div class="panel-head"><h2 id="settingsTitle">检测设置</h2><span id="routeType" class="tag">GPT</span></div>
       <fieldset id="choices" disabled>
-        <label for="mode">采样方式</label>
-        <select id="mode" aria-describedby="modeHint">
-          <option value="thread" selected>交互式对话 · Codex 桌面端</option>
-          <option value="exec">Dubias 原版 · codex exec</option>
-        </select>
-        <p class="hint" id="modeHint">每条以 Codex 桌面端交互身份发起独立对话，完成后释放并清理，不写入 Codex 聊天历史。</p>
-        <label for="route">Magpie 路由</label>
+        <label for="route">GPT 供应商</label>
         <select id="route"></select>
         <p class="hint" id="routeHint"></p>
         <div id="accountBox">
@@ -43,8 +37,6 @@
         </div>
         <label for="expected">标称 GPT 型号</label>
         <select id="expected" aria-describedby="expectedHint"></select>
-        <div id="customBox" hidden><label for="customModel">自定义 GPT 型号</label>
-        <input id="customModel" maxlength="84" spellcheck="false" autocomplete="off" placeholder="例如 gpt-6.3-astra"></div>
         <p id="expectedHint" class="hint"></p>
         <div class="pair">
           <div><label for="effort">推理强度</label><select id="effort"></select></div>
@@ -58,20 +50,33 @@
           <button type="button" data-count="2" aria-pressed="false">2 条</button>
           <button type="button" data-count="3" aria-pressed="true">3 条 · 完整</button>
         </div>
+        <label for="concurrency">同时对话数</label>
+        <select id="concurrency" aria-describedby="concurrencyHint">
+          <option value="1">1 条同时</option>
+          <option value="2">2 条同时</option>
+          <option value="3" selected>3 条同时（推荐）</option>
+          <option value="4">4 条同时</option>
+          <option value="5">5 条同时</option>
+          <option value="6">6 条同时</option>
+        </select>
+        <p class="hint" id="concurrencyHint">单次和批量共用的临时对话上限。中转站限流或拒绝时可调低。</p>
         <details id="builder">
           <summary>批量检测 <span id="queued" class="tag">0 项</span></summary>
-          <p class="hint">每次加入时保存上方设置。可切换路由、账号或采样方式再加入下一项。</p>
-          <div class="actions">
-            <button id="addOne" type="button">加入当前目标</button>
-            <button id="addAccounts" type="button">加入全部账号</button>
-            <button id="addPeers" type="button">加入同型号各站</button>
+          <p class="hint">勾选供应商后一次加入多家；每项保存加入时的推理强度、样本数和时限。多账号可选“全部账号”逐账号检测，或按 Magpie 策略分配。</p>
+          <div id="picks" class="picks" role="group" aria-label="选择要批量检测的供应商"></div>
+          <div class="actions pickActions">
+            <button id="addPicked" type="button">加入所选</button>
+            <button id="pickSameModel" type="button">勾选同型号各站</button>
+            <button id="pickAll" type="button">全选可检测</button>
+            <button id="pickClear" type="button" class="textbtn">清空勾选</button>
           </div>
+          <p class="hint" id="pickSummary" role="status"></p>
           <p class="hint" id="queueHint" role="status"></p>
           <div id="queue"></div>
           <button id="emptyQueue" class="textbtn" hidden type="button">清空待测列表</button>
         </details>
       </fieldset>
-      <p class="cost" id="cost">完整检测计划采样 3 条，消耗所选路由的额度。</p>
+      <p class="cost" id="cost">计划采样 3 条，同时最多 3 条对话，消耗所选供应商额度。</p>
       <button id="run" class="primary" type="button" disabled><svg viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></svg><span id="runText">开始检测</span></button>
       <button id="cancel" class="primary cancel" type="button" hidden>取消本次检测</button>
     </section>
@@ -88,10 +93,10 @@
         <div id="empty">
           <svg id="pattern" viewBox="0 0 260 142" aria-hidden="true"></svg>
           <h3>等待采样</h3>
-          <p>让本机 Codex CLI 生成几组整数，再与 Dubias 参考库中的模型指纹比对。</p>
+          <p>让 Codex 桌面端在临时对话中生成几组整数，再与 Dubias 参考库中的模型指纹比对。</p>
         </div>
-        <div id="running" hidden><div class="spinner"></div><h3 id="jobTitle">Codex CLI 采样中</h3>
-          <p id="jobTarget"></p><p id="elapsed"></p><p class="hint">采样结束后统一评分，可以切换到其他页面。</p></div>
+        <div id="running" hidden><div class="spinner"></div><h3 id="jobTitle">Codex 桌面端对话采样中</h3>
+          <p id="jobTarget"></p><p id="elapsed"></p><p class="hint">每条临时对话使用独立临时目录。采样结束后统一评分，可以切换到其他页面。</p></div>
         <div id="summary" hidden></div>
         <div id="copyFallback" hidden><label for="copyText">摘要已选中，可按 Ctrl+C 复制</label><textarea id="copyText" readonly rows="5"></textarea></div>
         <div class="bank">
@@ -113,14 +118,15 @@
     </div>
   </div>
   <details id="help"><summary>如何解读结果与用量</summary>
-    <p>建议先选具体中转站并指定账号。路由组可能换站，网关记录只反映 Magpie 发往哪条线路和上游自报的型号。</p>
+    <p>页面只列出供应商，以及所选供应商在 Magpie 中检测到的 GPT 型号；路由组和自定义型号不再展示。建议选定具体供应商和检测到的型号，必要时指定账号。网关记录只反映 Magpie 发往哪条线路和上游自报的型号。</p>
     <p>1 或 2 条有效回答只给出排名。3 条有效回答才可能计算置信度。它是 Dubias 参考库内的相对概率，按网站规则保留一位小数。100.0% 也可能是四舍五入的结果。</p>
     <p>若一条样本的有效整数全部不小于 200，Dubias 提示分布异常。插件保留排名，隐藏概率，建议使用新题目复测。</p>
     <p>只有路由记录完整、标称型号在库且首位候选的库内概率达到 80% 才标记相符或有差异。80% 是本插件的显示规则。参考库不涵盖所有模型，库内概率不能证明真实身份。</p>
-    <p>交互式对话使用本机原生 codex app-server，并按官方 Codex 桌面端客户端（Codex Desktop）的交互身份在独立进程内发起一次临时对话。对话不写入 Codex 聊天历史，收到回答后立即释放，临时目录随之清除；它不会在桌面侧栏创建会话。请求被拒绝时停止后续采样。供应商可能只允许特定客户端和版本。</p>
-    <p>Dubias 原版使用文档中的 --codex-cli，每条独立启动 codex exec。两种方式都通过本机 Magpie 转发，均不自动改用其他方式。系统指令和工具环境会影响数字分布，建议固定采样方式复测。</p>
+    <p>检测只使用本机原生 codex app-server，并按官方 Codex 桌面端客户端（Codex Desktop）的交互身份在独立进程内发起临时对话。每条样本使用独立的临时 CODEX_HOME 和配置，对话不写入 Codex 聊天历史，收到回答后立即释放，临时目录随之清除；不会在桌面侧栏创建会话。每条样本只发一次请求，不自动重试。供应商可能只允许特定客户端和版本。</p>
+    <p>单次检测和批量检测共用一个“同时对话数”上限（默认 3 条，最高 6 条），会同时打开多条临时对话。同一目标的某条样本失败（包括上游拒绝）时，会停止该目标的后续采样并中止同组仍在进行的对话；其他目标继续。并发下已被上游接收的其他请求仍可能计费，限流或拒绝较多时请调低同时对话数、提高单条时限或稍后复测。</p>
     <p>清空记录只清除插件中的摘要。Magpie 与供应商仍可能保留请求记录和用量。</p>
-    <p>批量检测按加入顺序逐项执行。一个目标被拒绝时仍会继续下一个目标，取消整批会停止当前项和未开始的任务。关闭页面不会停止本机正在执行的任务。</p>
+    <p>批量检测可一次勾选多家供应商及其检测到的型号，多账号可选全部账号逐账号检测。待测列表最多 20 项，开始前会再次核对 Magpie 目录；单项失败不会停止其他项，取消整批会停止所有进行中的目标，尚未开始的项不会记录。关闭页面不会停止本机正在执行的任务。</p>
+    <p>旧版本 codex exec 记录仍可查看、复制和删除；载入设置时会按当前目录核对供应商和检测到的型号，新检测仅支持 Codex 桌面端对话。</p>
     <p>更新只从 npm 官方仓库读取 lmfpd。下载后核对签名和文件完整性，用公开样本离线试跑，再切换特征库和配套检测器。插件不会把路由、账号、提示或回答发往 npm。</p>
     <p>Codex 自身重连、网关切换线路、输入上下文和推理都可能增加用量。取消前已发出的请求仍可能计费。</p>
     <p id="versions"></p>

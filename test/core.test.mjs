@@ -12,7 +12,7 @@ import {
   getLibrary,
   childEnvironment,
 } from '../src/config.mjs'
-import { buildArgs, describeError, classifyError, validateReport } from '../src/runner.mjs'
+import { describeError, classifyError } from '../src/runner.mjs'
 import { buildCatalog, selectTarget } from '../src/gateway.mjs'
 import { summarize, referenceId, anomalousDistribution } from '../src/report.mjs'
 import { GROUP, ROUTE, PIN } from './mock.mjs'
@@ -106,16 +106,29 @@ test('Codex config is derived from allowlisted fields only. No inherited secrets
   assert.equal(env.CODEX_HOME, '/isolated')
 })
 
-test('only one Codex CLI target with no retries or endpoint options', () => {
-  const args = buildArgs(options, { codex: 'C:/Program Files/Codex/codex.exe' })
-  assert.equal(args[1], '--codex-cli')
-  assert.equal(args[2], '--codex-cli-path')
-  assert.equal(args[args.indexOf('--model') + 1], ROUTE)
-  assert.equal(args[args.indexOf('--retries') + 1], '0')
-  assert.equal(args[args.indexOf('--parallel') + 1], '1')
-  assert.ok(!args.some((x) => /api-key|base-url|api-url/.test(x)))
-  assert.throws(() => buildArgs({ ...options, count: 4 }, { codex: 'codex' }))
-  assert.throws(() => buildArgs({ ...options, route: 'group/foo,other' }, { codex: 'codex' }))
+test('only Codex Desktop conversation mode is offered; legacy exec cannot start new work', () => {
+  assert.throws(() => makeConfig({ ...options, mode: 'exec' }), /仅支持 Codex 桌面端对话/)
+  const source = buildCatalog([{ id: ROUTE, reasoning_levels: ['low', 'high'] }], [])
+  assert.throws(
+    () => selectTarget({ route: ROUTE, expected: options.expected, mode: 'exec' }, source, 3425),
+    /仅支持 Codex 桌面端/,
+  )
+  assert.throws(() =>
+    selectTarget({ route: ROUTE, expected: options.expected, mode: 'api' }, source, 3425),
+  )
+  assert.equal(
+    selectTarget({ route: ROUTE, expected: options.expected }, source, 3425).mode,
+    'thread',
+  )
+  assert.equal(
+    selectTarget({ route: ROUTE, expected: options.expected, mode: 'thread', concurrency: 6 }, source, 3425)
+      .concurrency,
+    6,
+  )
+  assert.equal(
+    selectTarget({ route: ROUTE, expected: options.expected }, source, 3425).concurrency,
+    3,
+  )
 })
 
 test('local catalog separates approved accounts by provider and does not return account pins', () => {
@@ -136,11 +149,15 @@ test('local catalog separates approved accounts by provider and does not return 
     [a, { ...a, on: false, pin: 'relay-test/off' }, { ...a, provider: 'other', pin: 'relay-test/bad' }],
     GROUP,
   )
-  const { routes, current } = source.view
+  const { routes, current, providers } = source.view
   assert.equal(current, GROUP)
   assert.equal(routes.length, 2)
   assert.equal(routes[0].accounts.length, 0)
   assert.equal(routes[1].accounts.length, 1)
+  assert.equal(routes[0].group, true)
+  assert.equal(routes[0].providerName, '')
+  assert.equal(routes[1].providerName, 'relay-test')
+  assert.deepEqual(providers, [{ id: 'relay-test', name: 'relay-test', models: [ROUTE] }])
   assert.doesNotMatch(JSON.stringify(source.view), /sample-01|@example/)
   const request = {
     route: ROUTE,
@@ -158,6 +175,13 @@ test('local catalog separates approved accounts by provider and does not return 
     { count: '3' },
     { timeout: 601 },
     { expected: 'claude' },
+    { expected: 'gpt-6.2-sol' },
+    { mode: 'exec' },
+    { mode: 'api' },
+    { concurrency: 0 },
+    { concurrency: 7 },
+    { concurrency: 2.5 },
+    { concurrency: '3' },
     { gatewayPort: 8080 },
     { route: ROUTE + ',others' },
   ]) {
@@ -203,41 +227,7 @@ test('Dubias anomalous minimum warning replaces a high-confidence verdict and us
   assert.doesNotMatch(JSON.stringify(r), /200,301,212/)
 })
 
-test('live detector must confirm native CLI transport and the complete requested configuration', () => {
-  const r = structuredClone(report)
-  r.request = {
-    transport: 'codex-cli',
-    model: options.route,
-    effort: options.effort,
-    count: options.count,
-    parallel: 1,
-    repeat: 1,
-    retries: 0,
-    timeout_seconds: options.timeout,
-    tokenizer: false,
-    image: false,
-  }
-  validateReport(r, options, bank, 0)
-  for (const changes of [
-    { transport: 'api' },
-    { model: 'another/gpt-6' },
-    { effort: 'high' },
-    { count: 1 },
-    { parallel: 3 },
-    { repeat: 2 },
-    { retries: 1 },
-    { timeout_seconds: 0 },
-    { tokenizer: true },
-    { image: true },
-  ]) {
-    assert.throws(() => validateReport({ ...r, request: { ...r.request, ...changes } }, options, bank, 0))
-  }
-  assert.throws(() => validateReport(report, options, bank, 0))
-  assert.throws(() => validateReport(r, options, { ...bank, hash: 'unknown' }, 0))
-  assert.throws(() => validateReport(r, options, bank, 5))
-})
-
-test('a live match needs three independent CLI sessions, never exports the source thread IDs', async () => {
+test('a legacy live match still needs three independent CLI sessions, never exports the source thread IDs', async () => {
   const r = structuredClone(report)
   r.request = { transport: 'codex-cli' }
   const result = () => summarize(r, options, undefined, async () => trace)
@@ -329,8 +319,9 @@ test('HTTP errors disclose a safe, specific diagnosis', () => {
   const detail = 'unexpected status 403 Forbidden: RELAY-TEST: 本站 OpenAI 模型仅支持最新官方交互式编程客户端使用，请升级客户端至最新版本后重试, url: http://127.0.0.1:3425/v1/responses'
   assert.equal(classifyError(detail).httpStatus, 403)
   assert.equal(classifyError(detail).code, 'interactive-client-only')
-  assert.match(classifyError(detail).detail, /非交互式 codex exec/)
-  assert.doesNotMatch(classifyError(detail).detail, /RELAY-TEST|127\.0\.0\.1/)
+  assert.match(classifyError(detail).detail, /桌面端/)
+  assert.match(classifyError(detail).detail, /仍被拒绝/)
+  assert.doesNotMatch(classifyError(detail).detail, /RELAY-TEST|127\.0\.0\.1|codex exec/)
   assert.equal(classifyError('request failed', 429).httpStatus, 429)
   assert.equal(classifyError('request failed', 403).code, '')
 })

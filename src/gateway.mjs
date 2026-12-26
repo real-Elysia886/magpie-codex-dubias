@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto'
 import http from 'node:http'
-import { currentRoute, groupRoute, safeRoute, modelOf, isGPT, port, EFFORTS } from './config.mjs'
+import {
+  currentRoute,
+  groupRoute,
+  safeRoute,
+  modelOf,
+  isGPT,
+  port,
+  EFFORTS,
+  DEFAULT_CONCURRENCY,
+  MAX_CONCURRENCY,
+} from './config.mjs'
 import { CheckError } from './runner.mjs'
 
 const clean = (s) =>
@@ -42,17 +52,26 @@ async function readLocal(gatewayPort, path, signal, timeout = 12000) {
 // Keys and login IDs stay on the server. The UI selects accounts using a short opaque reference.
 export function buildCatalog(models, accounts, current = '') {
   const routeMap = new Map(),
-    pins = new Map()
+    pins = new Map(),
+    providerNames = new Map()
+  for (const a of accounts || []) {
+    const provider = typeof a?.provider === 'string' ? a.provider : ''
+    if (!provider || providerNames.has(provider)) continue
+    const name = clean(a.providerName)
+    if (name && !/@|\*|^sk-|^key-|^[a-z0-9_-]{16,}$/i.test(name)) providerNames.set(provider, name)
+  }
   function add(id, label, levels) {
     if (!safeRoute(id) || routeMap.has(id)) return
     if (id.startsWith('group/') && /claude|gemini|deepseek|qwen|grok/i.test(id + ' ' + label)) return
     const group = groupRoute(id)
+    const provider = group ? '' : id.split('/')[0]
     const efforts = EFFORTS.filter((v) => Array.isArray(levels) && levels.includes(v))
     routeMap.set(id, {
       id,
       label: clean(label) || id,
       group,
-      provider: group ? '' : id.split('/')[0],
+      provider,
+      providerName: group ? '' : providerNames.get(provider) || provider,
       model: isGPT(modelOf(id)) ? modelOf(id) : '',
       efforts: efforts.length ? efforts : EFFORTS,
       accounts: [],
@@ -90,7 +109,21 @@ export function buildCatalog(models, accounts, current = '') {
     }
   }
   const routes = [...routeMap.values()]
-  return { view: { routes, current: routeMap.has(current) ? current : '', hasAccounts: !!accounts }, pins }
+  const providerMap = new Map()
+  for (const r of routes) {
+    if (r.group || !r.provider || !r.model) continue
+    let provider = providerMap.get(r.provider)
+    if (!provider) {
+      provider = { id: r.provider, name: r.providerName || r.provider, models: [] }
+      providerMap.set(r.provider, provider)
+    }
+    if (!provider.models.includes(r.id)) provider.models.push(r.id)
+  }
+  const providers = [...providerMap.values()]
+  return {
+    view: { routes, providers, current: routeMap.has(current) ? current : '', hasAccounts: !!accounts },
+    pins,
+  }
 }
 
 export async function catalog(gatewayPort, signal) {
@@ -115,40 +148,58 @@ export function selectTarget(input, source, gatewayPort) {
   if (
     !input ||
     typeof input !== 'object' ||
+    Array.isArray(input) ||
     Object.keys(input).some(
-      (k) => !['route', 'account', 'expected', 'count', 'effort', 'timeout', 'mode'].includes(k),
+      (k) =>
+        !['route', 'account', 'expected', 'count', 'effort', 'timeout', 'mode', 'concurrency'].includes(k),
     )
   ) {
     throw new CheckError('不支持的检测参数。')
   }
-  const { route, account = '', expected, count = 3, effort = 'low', timeout = 180, mode = 'exec' } = input
-  if (!['exec', 'thread'].includes(mode)) throw new CheckError('请选择 Codex CLI 采样方式。')
+  const {
+    route,
+    account = '',
+    expected,
+    count = 3,
+    effort = 'low',
+    timeout = 180,
+    mode = 'thread',
+    concurrency = DEFAULT_CONCURRENCY,
+  } = input
+  if (mode !== 'thread') throw new CheckError('仅支持 Codex 桌面端交互对话检测。')
   const r = source.view.routes.find((row) => row.id === route)
   if (!r) throw new CheckError('路由不在本机 GPT 列表中，请刷新。')
-  if (!isGPT(expected)) throw new CheckError('请填写标称 GPT 型号，例如 gpt-6.3-astra。')
+  if (r.group) throw new CheckError('请选择具体供应商和检测到的 GPT 型号。')
+  if (!isGPT(expected)) throw new CheckError('请选择所选供应商检测到的 GPT 型号。')
+  if (!r.model || r.model.toLowerCase() !== expected.toLowerCase())
+    throw new CheckError('标称型号必须是该供应商检测到的 GPT 型号。')
   if (
     !r.efforts.includes(effort) ||
     ![1, 2, 3].includes(count) ||
     !Number.isInteger(timeout) ||
     timeout < 30 ||
-    timeout > 600
+    timeout > 600 ||
+    !Number.isInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > MAX_CONCURRENCY
   ) {
-    throw new CheckError('请检查样本数、推理强度和单条时限。')
+    throw new CheckError('请检查样本数、推理强度、同时对话数和单条时限。')
   }
   const ref = r.accounts.find((a) => a.id === account)
-  if (typeof account !== 'string' || (account && (!ref || !source.pins.has(account) || r.group)))
+  if (typeof account !== 'string' || (account && (!ref || !source.pins.has(account))))
     throw new CheckError('所选账号不属于该路由，或已被停用。')
   return {
     route,
-    mode,
+    mode: 'thread',
     expected: expected.toLowerCase(),
     count,
     effort,
     timeout,
+    concurrency,
     gatewayPort,
     pin: account ? source.pins.get(account) : '',
     accountRef: ref?.id || '',
-    group: r.group,
+    group: false,
   }
 }
 

@@ -38,7 +38,8 @@ export function sampleThread({ codex, cwd, env, opts, prompt, signal, seen, stop
       ? client
       : { name: DESKTOP_CLIENT, title: DESKTOP_CLIENT, version: DESKTOP_BUILD_FALLBACK }
   return new Promise((resolve) => {
-    if (signal?.aborted) return resolve({ ...sample, error: 'cancelled' })
+    const abortReason = () => (signal?.reason === 'stopped-early' ? 'stopped-early' : 'cancelled')
+    if (signal?.aborted) return resolve({ ...sample, error: abortReason() })
     const child = spawn(codex, ['app-server', '--stdio', '--strict-config'], {
       cwd, env, windowsHide: true, shell: false, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -46,7 +47,7 @@ export function sampleThread({ codex, cwd, env, opts, prompt, signal, seen, stop
     let threadId, turnId, phase = 'init', answer = '', failure = '', received = 0, buffer = ''
     let shutdown, killing = false
     const deadline = setTimeout(() => stop('timeout'), opts.timeout * 1000)
-    const abort = () => stop('cancelled')
+    const abort = () => stop(abortReason())
     function kill() {
       if (killing) return
       killing = true
