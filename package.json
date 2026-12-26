@@ -1,8 +1,8 @@
 {
   "name": "magpie-codex-dubias",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
-  "description": "GPT fingerprint checks via native Codex CLI (Codex Desktop interactive identity or codex exec) and Dubias on Magpie routes",
+  "description": "GPT 指纹检测：用原生 Codex CLI（默认 Codex 桌面端交互式身份，可通过只放行官方交互式编程客户端的中转站；也可用 Dubias 原版 codex exec）与 Dubias 在 Magpie 路由上检查换模、降智与模型指纹。GPT fingerprint checks via native Codex CLI (Codex Desktop interactive identity or codex exec) and Dubias on Magpie routes.",
   "license": "MIT",
   "main": "index.mjs",
   "files": [
@@ -32,16 +32,16 @@
     "smol-toml": "1.9.1"
   },
   "magpie": {
-    "name": "Codex Dubias",
+    "name": "GPT 指纹检测 · Codex 桌面端",
     "summary": {
-      "zh": "用 Codex 桌面端交互式对话或 Dubias 原版 exec 批量检查 GPT 指纹。支持本机历史报告和特征库更新。",
-      "en": "Check GPT fingerprints on a Magpie route via Dubias and native Codex CLI. Manual runs use quota."
+      "zh": "用原生 Codex CLI（默认 Codex 桌面端交互式身份，可通过只放行官方交互式客户端的中转站；另有 Dubias 原版 exec）批量检查 GPT 指纹与换模/降智，本机离线评分并保留安全历史。",
+      "en": "Check GPT fingerprints on Magpie routes with the native Codex CLI: Codex Desktop interactive identity for relays that only allow the official interactive client, or Dubias codex exec. Offline local scoring, safe history, no stored keys."
     },
     "page": {
       "title": "Codex Dubias",
       "titles": {
-        "zh": "GPT 指纹 · Codex CLI",
-        "zh-TW": "GPT 指紋 · Codex CLI"
+        "zh": "GPT 指纹 · Codex 桌面端",
+        "zh-TW": "GPT 指紋 · Codex 桌面端"
       },
       "file": "page/index.html",
       "icon": "page/icon.svg",
@@ -54,9 +54,10 @@
       {
         "id": "codex-dubias",
         "menu": "provider",
-        "title": "Check GPT via Codex CLI",
+        "title": "Check GPT via Codex Desktop",
         "titles": {
-          "zh": "用 Codex CLI 测 GPT 指纹"
+          "zh": "用 Codex 桌面端测 GPT 指纹",
+          "zh-TW": "用 Codex 桌面端測 GPT 指紋"
         }
       }
     ],
@@ -79,10 +80,15 @@
     "codex",
     "codex-cli",
     "codex-desktop",
-    "dubias",
-    "fingerprint",
+    "codex-app-server",
     "gpt",
-    "relay-check"
+    "fingerprint",
+    "model-fingerprint",
+    "gpt-fingerprint",
+    "dubias",
+    "lmfpd",
+    "relay",
+    "interactive-client"
   ],
   "author": "real-Elysia886 (https://github.com/real-Elysia886)",
   "repository": {
@@ -92,5 +98,8 @@
   "homepage": "https://github.com/real-Elysia886/magpie-codex-dubias#readme",
   "bugs": {
     "url": "https://github.com/real-Elysia886/magpie-codex-dubias/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -20,13 +20,13 @@
 magpie.com plugin add github:real-Elysia886/magpie-codex-dubias
 ```
 
-也可以先克隆仓库，再按方式二从目录安装。安装后在 Magpie 的 **插件** 页启用，然后到 **供应商** 页面右键点目标中转站，选择 **用 Codex CLI 测 GPT 指纹**；或从侧边栏 **GPT 指纹 · Codex CLI** 页面进入，英文名为 **Codex Dubias**。
+也可以先克隆仓库，再按方式二从目录安装。安装后在 Magpie 的 **插件** 页启用，然后到 **供应商** 页面右键点目标中转站，选择 **用 Codex 桌面端测 GPT 指纹**；或从侧边栏 **GPT 指纹 · Codex 桌面端** 页面进入（英文界面名为 **Codex Dubias**）。
 
 **方式二：从 ZIP 或目录安装**
 
 1. 如果拿到的是 ZIP，请先完整解压到长期保留的目录。包内含 npm 依赖与参考库，不含 Node、Codex 或 Magpie。直接在本项目目录使用时可省略解压。
 2. 双击 [install.cmd](install.cmd)。它会检查本地 CLI，然后用 `magpie.com plugin add` 注册当前目录。请保留这个目录。若只复制了源码，脚本会先用 `npm ci --ignore-scripts` 按锁定版本安装缺失的依赖。
-3. 在 Magpie 的 **供应商** 页面右键点目标中转站，选 **用 Codex CLI 测 GPT 指纹**，会自动选中该站的首条 GPT 路由。也可以从侧边栏的 **GPT 指纹 · Codex CLI** 页面进入。如果暂时没有出现，先在插件列表检查是否已启用，必要时重新打开 Magpie。
+3. 在 Magpie 的 **供应商** 页面右键点目标中转站，选 **用 Codex 桌面端测 GPT 指纹**，会自动选中该站的首条 GPT 路由。也可以从侧边栏的 **GPT 指纹 · Codex 桌面端** 页面进入。如果暂时没有出现，先在插件列表检查是否已启用，必要时重新打开 Magpie。
 
 等价的手动安装命令，在解压后的目录使用 PowerShell 运行。
 
