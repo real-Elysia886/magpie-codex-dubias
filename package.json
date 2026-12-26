@@ -1,0 +1,96 @@
+{
+  "name": "magpie-codex-dubias",
+  "version": "0.5.0",
+  "type": "module",
+  "description": "GPT fingerprint checks via native Codex CLI (Codex Desktop interactive identity or codex exec) and Dubias on Magpie routes",
+  "license": "MIT",
+  "main": "index.mjs",
+  "files": [
+    "index.mjs",
+    "src",
+    "page",
+    "ui",
+    "test",
+    "docs",
+    "install.cmd",
+    "uninstall.cmd",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22",
+    "magpie": ">=0.1.7578"
+  },
+  "scripts": {
+    "start": "node src/start.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node src/check.mjs",
+    "test:cli": "node test/cli-e2e.mjs"
+  },
+  "dependencies": {
+    "lmfpd": "0.0.1798136798414",
+    "smol-toml": "1.9.1"
+  },
+  "magpie": {
+    "name": "Codex Dubias",
+    "summary": {
+      "zh": "用 Codex 桌面端交互式对话或 Dubias 原版 exec 批量检查 GPT 指纹。支持本机历史报告和特征库更新。",
+      "en": "Check GPT fingerprints on a Magpie route via Dubias and native Codex CLI. Manual runs use quota."
+    },
+    "page": {
+      "title": "Codex Dubias",
+      "titles": {
+        "zh": "GPT 指纹 · Codex CLI",
+        "zh-TW": "GPT 指紋 · Codex CLI"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 37651,
+        "option": "port"
+      }
+    },
+    "actions": [
+      {
+        "id": "codex-dubias",
+        "menu": "provider",
+        "title": "Check GPT via Codex CLI",
+        "titles": {
+          "zh": "用 Codex CLI 测 GPT 指纹"
+        }
+      }
+    ],
+    "options": {
+      "port": 37651,
+      "gatewayPort": "",
+      "codexPath": "",
+      "nodePath": "",
+      "autoCheckUpdates": true
+    },
+    "permissions": [],
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSI+CjxyZWN0IHdpZHRoPSI0OCIgaGVpZ2h0PSI0OCIgcng9IjEzIiBmaWxsPSIjMDA2QjVGIi8+CjxnIHN0cm9rZT0iI0Q0RkZGMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2Utd2lkdGg9IjIuNjUiPgo8cGF0aCBkPSJNMTAgMjNhMTQgMTQgMCAwIDEgMjQtOS43TTM3IDE5YzEuNSAzLjUuOCA4LjItLjMgMTEuOE0xMCAyOGwtMSAzIi8+CjxwYXRoIGQ9Ik0xMyAzNWMyLTQuMSAyLTguMiAyLTEyYTkgOSAwIDAgMSAxOCAuMmMwIDUuNi0xIDEwLTIuNyAxMy4xTTE3LjggMzdjMS4yLTIgMi01LjYgMi4yLTguNE0yMCAyM2E0IDQgMCAxIDEgOCAwYzAgNS45LTEuMyAxMS44LTMuNSAxNSIvPgo8cGF0aCBkPSJNMjQgMjNjMCA0LS4zIDcuNi0xLjQgMTEiIHN0cm9rZT0iIzhFRThCRSIvPjwvZz48L3N2Zz4K"
+  },
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "opencode",
+    "opencode-plugin",
+    "codex",
+    "codex-cli",
+    "codex-desktop",
+    "dubias",
+    "fingerprint",
+    "gpt",
+    "relay-check"
+  ],
+  "author": "real-Elysia886 (https://github.com/real-Elysia886)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/real-Elysia886/magpie-codex-dubias.git"
+  },
+  "homepage": "https://github.com/real-Elysia886/magpie-codex-dubias#readme",
+  "bugs": {
+    "url": "https://github.com/real-Elysia886/magpie-codex-dubias/issues"
+  }
+}

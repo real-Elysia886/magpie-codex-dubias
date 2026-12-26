@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="dubias-session" content="__SESSION__">
+  <meta name="referrer" content="no-referrer">
+  <title>GPT 指纹 · Codex CLI</title>
+  <link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><img src="./icon.svg" width="44" height="44" alt=""><div><h1>GPT 指纹检测</h1><p>Dubias <span>×</span> Codex CLI</p></div></div>
+    <div class="systems"><span id="connection" class="badge">正在检查环境</span>
+    <button type="button" id="refresh" class="icon" title="重新读取路由和运行环境" aria-label="刷新路由和运行环境">
+      <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.7 6M20 5v6h-6"/></svg></button></div>
+  </header>
+  <nav class="tabs" aria-label="检测视图" role="tablist">
+    <button type="button" id="detectTab" role="tab" aria-selected="true" aria-controls="detectPage">模型检测</button>
+    <button type="button" id="historyTab" role="tab" aria-selected="false" aria-controls="historyPage" tabindex="-1">最近检测 <span id="historyCount">0</span></button>
+  </nav>
+  <p role="alert" id="error" hidden></p>
+  <p role="status" id="historyWarning" hidden></p>
+  <div id="detectPage" role="tabpanel" aria-labelledby="detectTab">
+  <div class="layout">
+    <section class="panel settings" aria-labelledby="settingsTitle">
+      <div class="panel-head"><h2 id="settingsTitle">检测设置</h2><span id="routeType" class="tag">GPT</span></div>
+      <fieldset id="choices" disabled>
+        <label for="mode">采样方式</label>
+        <select id="mode" aria-describedby="modeHint">
+          <option value="thread" selected>交互式对话 · Codex 桌面端</option>
+          <option value="exec">Dubias 原版 · codex exec</option>
+        </select>
+        <p class="hint" id="modeHint">每条以 Codex 桌面端交互身份发起独立对话，完成后释放并清理，不写入 Codex 聊天历史。</p>
+        <label for="route">Magpie 路由</label>
+        <select id="route"></select>
+        <p class="hint" id="routeHint"></p>
+        <div id="accountBox">
+          <label for="account">指定账号</label>
+          <select id="account"></select>
+          <p class="hint" id="accountHint" hidden></p>
+        </div>
+        <label for="expected">标称 GPT 型号</label>
+        <select id="expected" aria-describedby="expectedHint"></select>
+        <div id="customBox" hidden><label for="customModel">自定义 GPT 型号</label>
+        <input id="customModel" maxlength="84" spellcheck="false" autocomplete="off" placeholder="例如 gpt-6.3-astra"></div>
+        <p id="expectedHint" class="hint"></p>
+        <div class="pair">
+          <div><label for="effort">推理强度</label><select id="effort"></select></div>
+          <div><label for="timeout">单条时限</label><select id="timeout">
+            <option value="90">90 秒</option><option value="180" selected>180 秒</option><option value="300">300 秒</option><option value="600">600 秒</option>
+          </select></div>
+        </div>
+        <label for="count">每轮样本数</label>
+        <div class="segmented" id="count" role="group" aria-label="每轮样本数">
+          <button type="button" data-count="1" aria-pressed="false">1 条</button>
+          <button type="button" data-count="2" aria-pressed="false">2 条</button>
+          <button type="button" data-count="3" aria-pressed="true">3 条 · 完整</button>
+        </div>
+        <details id="builder">
+          <summary>批量检测 <span id="queued" class="tag">0 项</span></summary>
+          <p class="hint">每次加入时保存上方设置。可切换路由、账号或采样方式再加入下一项。</p>
+          <div class="actions">
+            <button id="addOne" type="button">加入当前目标</button>
+            <button id="addAccounts" type="button">加入全部账号</button>
+            <button id="addPeers" type="button">加入同型号各站</button>
+          </div>
+          <p class="hint" id="queueHint" role="status"></p>
+          <div id="queue"></div>
+          <button id="emptyQueue" class="textbtn" hidden type="button">清空待测列表</button>
+        </details>
+      </fieldset>
+      <p class="cost" id="cost">完整检测计划采样 3 条，消耗所选路由的额度。</p>
+      <button id="run" class="primary" type="button" disabled><svg viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></svg><span id="runText">开始检测</span></button>
+      <button id="cancel" class="primary cancel" type="button" hidden>取消本次检测</button>
+    </section>
+    <div class="right">
+      <section id="batch" class="panel" hidden aria-labelledby="batchTitle">
+        <div class="panel-head"><h2 id="batchTitle">批量进度</h2><button type="button" id="copyBatch" class="textbtn">复制整批摘要</button></div>
+        <p class="hint" id="batchHint" role="status"></p>
+        <progress id="batchMeter" max="1" value="0"></progress>
+        <div id="batchList"></div>
+        <div id="batchFallback" hidden><label for="batchText">整批摘要已选中，可按 Ctrl+C 复制</label><textarea id="batchText" readonly rows="5"></textarea></div>
+      </section>
+      <section class="panel result" id="report" aria-labelledby="reportTitle">
+        <div class="panel-head"><h2 id="reportTitle">指纹报告</h2><button id="copy" class="textbtn" type="button" hidden>复制摘要</button></div>
+        <div id="empty">
+          <svg id="pattern" viewBox="0 0 260 142" aria-hidden="true"></svg>
+          <h3>等待采样</h3>
+          <p>让本机 Codex CLI 生成几组整数，再与 Dubias 参考库中的模型指纹比对。</p>
+        </div>
+        <div id="running" hidden><div class="spinner"></div><h3 id="jobTitle">Codex CLI 采样中</h3>
+          <p id="jobTarget"></p><p id="elapsed"></p><p class="hint">采样结束后统一评分，可以切换到其他页面。</p></div>
+        <div id="summary" hidden></div>
+        <div id="copyFallback" hidden><label for="copyText">摘要已选中，可按 Ctrl+C 复制</label><textarea id="copyText" readonly rows="5"></textarea></div>
+        <div class="bank">
+          <div><span>参考库</span><b id="bank">Dubias</b></div>
+          <div><span>采样方式</span><b id="sampling">Codex 桌面端对话</b></div>
+          <div><span>评分位置</span><b>本机离线</b></div>
+        </div>
+      </section>
+      <section class="panel" id="library" aria-labelledby="libraryTitle">
+        <div class="panel-head"><h2 id="libraryTitle">Dubias 特征库</h2><button id="checkBank" class="textbtn" type="button">检查更新</button></div>
+        <p id="bankInfo" class="hint"></p>
+        <p id="updateStatus" role="status" class="hint"></p>
+        <div class="actions" id="bankActions" hidden>
+          <button id="installBank" type="button" hidden>下载并验证新版库</button>
+          <button id="restoreBank" type="button" hidden>恢复内置库</button>
+        </div>
+        <p id="updatePolicy" class="hint"></p>
+      </section>
+    </div>
+  </div>
+  <details id="help"><summary>如何解读结果与用量</summary>
+    <p>建议先选具体中转站并指定账号。路由组可能换站，网关记录只反映 Magpie 发往哪条线路和上游自报的型号。</p>
+    <p>1 或 2 条有效回答只给出排名。3 条有效回答才可能计算置信度。它是 Dubias 参考库内的相对概率，按网站规则保留一位小数。100.0% 也可能是四舍五入的结果。</p>
+    <p>若一条样本的有效整数全部不小于 200，Dubias 提示分布异常。插件保留排名，隐藏概率，建议使用新题目复测。</p>
+    <p>只有路由记录完整、标称型号在库且首位候选的库内概率达到 80% 才标记相符或有差异。80% 是本插件的显示规则。参考库不涵盖所有模型，库内概率不能证明真实身份。</p>
+    <p>交互式对话使用本机原生 codex app-server，并按官方 Codex 桌面端客户端（Codex Desktop）的交互身份在独立进程内发起一次临时对话。对话不写入 Codex 聊天历史，收到回答后立即释放，临时目录随之清除；它不会在桌面侧栏创建会话。请求被拒绝时停止后续采样。供应商可能只允许特定客户端和版本。</p>
+    <p>Dubias 原版使用文档中的 --codex-cli，每条独立启动 codex exec。两种方式都通过本机 Magpie 转发，均不自动改用其他方式。系统指令和工具环境会影响数字分布，建议固定采样方式复测。</p>
+    <p>清空记录只清除插件中的摘要。Magpie 与供应商仍可能保留请求记录和用量。</p>
+    <p>批量检测按加入顺序逐项执行。一个目标被拒绝时仍会继续下一个目标，取消整批会停止当前项和未开始的任务。关闭页面不会停止本机正在执行的任务。</p>
+    <p>更新只从 npm 官方仓库读取 lmfpd。下载后核对签名和文件完整性，用公开样本离线试跑，再切换特征库和配套检测器。插件不会把路由、账号、提示或回答发往 npm。</p>
+    <p>Codex 自身重连、网关切换线路、输入上下文和推理都可能增加用量。取消前已发出的请求仍可能计费。</p>
+    <p id="versions"></p>
+  </details>
+  </div>
+  <section id="historyPage" role="tabpanel" aria-labelledby="historyTab" hidden>
+    <div class="panel records">
+      <div class="panel-head"><h2>最近检测</h2><button id="clear" type="button" class="textbtn" hidden>清空记录</button></div>
+      <p id="historyPolicy" class="hint"></p>
+      <div class="historyTools">
+        <input type="search" id="findHistory" aria-label="搜索检测记录" placeholder="搜索目标、型号、日期或结论">
+        <select id="historyFilter" aria-label="筛选检测结果"><option value="">全部结果</option><option value="match">指纹相符</option><option value="different">有差异</option><option value="other">需复核</option><option value="failed">检测失败</option><option value="cancelled">已取消</option></select>
+      </div>
+      <p id="found" class="hint" role="status"></p>
+      <div class="confirmBox" id="clearConfirm" hidden><span>清空全部本机检测记录？此操作无法撤销。</span><button id="confirmClear" type="button" class="textbtn danger">确认清空</button><button id="keepAll" type="button" class="textbtn">保留记录</button></div>
+      <div id="history"></div>
+    </div>
+  </section>
+  <div role="status" aria-live="polite" id="announce" class="sr"></div>
+</main></body></html>
